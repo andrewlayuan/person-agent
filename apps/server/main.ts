@@ -726,7 +726,7 @@ const server = http.createServer(async (req, res) => {
     }
     const s = staticFor(url.pathname);
     if (!s) throw new HttpError(404, 'Not found');
-    res.writeHead(200, { 'content-type': s.type, 'cache-control': 'no-cache', 'content-length': s.body.length });
+    res.writeHead(200, { 'content-type': s.type, 'cache-control': s.cache, 'content-length': s.body.length });
     res.end(req.method === 'HEAD' ? undefined : s.body);
   } catch (e) {
     const status = e instanceof HttpError ? e.status : 500;

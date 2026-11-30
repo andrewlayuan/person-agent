@@ -7,7 +7,7 @@ import type { Readable } from 'node:stream';
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
 
-const STATIC: Record<string, { file: string; type: string }> = {
+const STATIC: Record<string, { file: string; type: string; cache?: string }> = {
   '/': { file: 'index.html', type: 'text/html; charset=utf-8' },
   '/login': { file: 'login.html', type: 'text/html; charset=utf-8' },
   '/app.js': { file: 'app.js', type: 'text/javascript; charset=utf-8' },
@@ -25,12 +25,15 @@ const STATIC: Record<string, { file: string; type: string }> = {
   '/style.css': { file: 'style.css', type: 'text/css; charset=utf-8' },
   '/print.css': { file: 'print.css', type: 'text/css; charset=utf-8' },
   '/favicon.svg': { file: 'favicon.svg', type: 'image/svg+xml' },
+  // Geist 字体（Vercel，SIL OFL 1.1，许可见 fonts/OFL.txt）。内容安全策略只允许同源字体，所以放在本地；文件名带版本、内容不变，长缓存
+  '/fonts/Geist-Variable.woff2': { file: 'fonts/Geist-Variable.woff2', type: 'font/woff2', cache: 'public, max-age=31536000, immutable' },
+  '/fonts/GeistMono-Variable.woff2': { file: 'fonts/GeistMono-Variable.woff2', type: 'font/woff2', cache: 'public, max-age=31536000, immutable' },
 };
 
-export function staticFor(pathname: string): { body: Buffer; type: string } | null {
+export function staticFor(pathname: string): { body: Buffer; type: string; cache: string } | null {
   const s = STATIC[pathname];
   if (!s) return null;
-  return { body: fs.readFileSync(path.join(PUBLIC, s.file)), type: s.type };
+  return { body: fs.readFileSync(path.join(PUBLIC, s.file)), type: s.type, cache: s.cache ?? 'no-cache' };
 }
 
 export function securityHeaders(res: http.ServerResponse, https: boolean): void {
