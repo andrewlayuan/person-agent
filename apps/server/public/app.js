@@ -7,11 +7,13 @@ import { initSkills } from './skills.js';
 // 所有外部数据只通过 textContent 写入 DOM，链接只接受 http(s)
 const $ = (id) => document.getElementById(id);
 const TAB_VIEWS = ['intel', 'kb', 'pm', 'growth', 'compliance', 'memory'];
-/** 「情报」菜单下的子页面：动态、简报、信息源 */
-const INTEL_TABS = [['feed', '动态'], ['brief', '简报'], ['sources', '信息源']];
+/** 「情报」菜单下的子页面：动态（各主题的小结与趋势在这里）、信息源 */
+const INTEL_TABS = [['feed', '动态'], ['sources', '信息源']];
 const isIntel = (v) => INTEL_TABS.some(([k]) => k === v);
+// 旧版本把动态/简报/信息源存成三个菜单（简报已并入动态各主题下），迁移顺序时仍认得这些名字
+const isLegacyIntel = (v) => isIntel(v) || v === 'brief';
 let intelTab = 'feed';
-// v2：默认顺序改为 情报、知识库、产品顾问、运营、合规、我的记忆；旧键 opc.tabOrder 保存的顺序不再沿用，需要时重新拖动
+// v2：默认顺序改为 情报、知识库、产品顾问、运营、合规、我的；旧键 opc.tabOrder 保存的顺序不再沿用，需要时重新拖动
 const TAB_ORDER_KEY = 'opc.tabOrder.v2';
 
 function savedTabOrder() {
@@ -19,8 +21,8 @@ function savedTabOrder() {
   try { saved = JSON.parse(localStorage.getItem(TAB_ORDER_KEY) || '[]'); } catch { saved = []; }
   if (!Array.isArray(saved)) saved = [];
   const known = new Set(TAB_VIEWS);
-  // 旧版本把动态/简报/信息源存成三个菜单，迁移为「情报」并取第一次出现的位置
-  const clean = [...new Set(saved.map((v) => (isIntel(v) ? 'intel' : v)).filter((v) => known.has(v)))];
+  // 迁移为「情报」并取第一次出现的位置
+  const clean = [...new Set(saved.map((v) => (isLegacyIntel(v) ? 'intel' : v)).filter((v) => known.has(v)))];
   return [...clean, ...TAB_VIEWS.filter((v) => !clean.includes(v))];
 }
 
@@ -171,6 +173,8 @@ function ago(ts) {
 // ---------------- 状态 ----------------
 const FOCUS = '*focus';
 const state = { meta: null, topic: '', items: [], cursor: null, open: new Set(), loading: false, interests: { topics: [], minImportance: 3 } };
+/** 阅读语言：「我的」里设置，默认中文；英文时标题与正文优先显示原文，不自动翻译 */
+const readingZh = () => (state.meta?.user?.lang ?? 'zh') === 'zh';
 const topicLabel = (id) => state.meta?.topics.find((t) => t.id === id)?.label ?? id;
 
 function filters() {
@@ -202,21 +206,52 @@ function dots(n) {
 
 const relTag = (it) => (it.relevance >= 2 ? h('span', { class: 'rel', title: it.relevance_zh || '与你当前的项目或关注相关', text: '与你相关' }) : null);
 
+/** 已渲染条目的标题节点，补译完成后就地替换文字（不重建列表，展开状态不丢） */
+const titleEls = new Map();
+
 function renderItem(it) {
-  const zhTitle = it.title_zh || it.title;
-  const showOrig = it.title_zh && it.title_zh !== it.title;
+  const zhTitle = readingZh() ? it.title_zh || it.title : it.title;
   const li = h('li', { class: 'item' });
+  const a = h('a', { class: 'title', href: '#', title: readingZh() && it.title_zh ? it.title : undefined, onclick: (e) => { e.preventDefault(); toggleOpen(it.id, li); }, text: zhTitle });
+  titleEls.set(it.id, a);
   li.append(
   ...[
     h('div', { class: 'meta' }, h('span', { text: it.source_name }), h('span', { text: '·' }), h('span', { text: ago(it.published_at) }), dots(it.importance), it.starred ? h('span', { text: '★' }) : null),
-    h('div', { class: 'title-row' }, h('a', { class: 'title', href: '#', onclick: (e) => { e.preventDefault(); toggleOpen(it.id, li); }, text: zhTitle }), relTag(it)),
-    showOrig ? h('p', { class: 'orig', text: it.title }) : null,
+    h('div', { class: 'title-row' }, a, relTag(it)),
     it.summary_zh ? h('p', { class: 'summary', text: it.summary_zh }) : !it.analyzed ? h('p', { class: 'summary muted', text: it.analysis_error ? '分析失败，展开后可重试' : '待分析' }) : null,
     it.topics.length ? h('div', { class: 'tags' }, it.topics.map((t) => h('span', { class: 'tag', text: topicLabel(t) }))) : null,
     alsoBlock(it),
   ].filter((x) => x != null && x !== false));
   if (state.open.has(it.id)) li.append(renderDetailShell(it, li));
   return li;
+}
+
+/** 列表统一显示中文：把还没译的英文标题按批补译（每批 20 条），译好后就地更新；阅读语言是英文时不译 */
+const titleTried = new Set();
+let titleBusy = false;
+async function ensureTitles() {
+  if (!readingZh() || !state.meta?.llm.enabled || titleBusy) return;
+  const rows = state.items.filter((it) => it.lang !== 'zh' && !it.title_zh && !titleTried.has(it.id)).slice(0, 20);
+  if (!rows.length) return;
+  for (const r of rows) titleTried.add(r.id);
+  titleBusy = true;
+  try {
+    const { titles } = await api('/api/items/translate-titles', { method: 'POST', body: { ids: rows.map((r) => r.id) } });
+    for (const t of titles ?? []) {
+      const it = state.items.find((x) => x.id === t.id);
+      if (!it) continue;
+      it.title_zh = t.title_zh;
+      const el = titleEls.get(t.id);
+      if (el) {
+        el.textContent = t.title_zh;
+        el.attrs.title = it.title;
+      }
+    }
+  } catch {
+    /* 翻译失败不影响阅读，保留原文标题；下一轮采集还会补 */
+  } finally {
+    titleBusy = false;
+  }
 }
 
 /** 同一事件的其他报道：默认折叠成「另有 N 个来源」，展开后列出来源与链接 */
@@ -250,6 +285,24 @@ async function loadDetail(id, box, li) {
   }
 }
 
+/** 展开英文条目时自动译一次；结果按条缓存在服务端，之后再打开直接读 */
+const translating = new Set();
+async function autoTranslate(item, trBox) {
+  if (translating.has(item.id)) return;
+  translating.add(item.id);
+  try {
+    const { translation } = await api(`/api/items/${item.id}/translate`, { method: 'POST', body: {} });
+    trBox.replaceChildren(h('div', { text: translation }));
+    trBox.dataset.done = '1';
+    // 已经译好，去掉「翻译成中文」按钮
+    for (const b of trBox.parentNode?.querySelectorAll?.('button') ?? []) if (b.textContent === '翻译成中文') b.remove();
+  } catch (e) {
+    trBox.textContent = `自动翻译失败：${e.message}（可点下方「翻译成中文」重试）`;
+  } finally {
+    translating.delete(item.id);
+  }
+}
+
 function detailChildren(item, box, li) {
   const out = [];
   if (item.relevance >= 2 && item.relevance_zh) out.push(h('div', { class: 'label', text: '与你相关' }), h('p', { class: 'rel-why', text: item.relevance_zh }));
@@ -259,26 +312,41 @@ function detailChildren(item, box, li) {
     out.push(h('p', { class: 'err', text: item.analysis_error }));
   }
   const trBox = h('div', { class: 'translation' });
-  if (item.translation_zh) {
+  const origBox = (label, text) =>
+    h('details', { class: 'orig-fold' }, h('summary', { class: 'muted', text: label }), h('div', { class: 'excerpt', text }));
+  if (item.lang === 'zh') {
+    if (item.content) out.push(h('div', { class: 'label', text: '原文摘录' }), h('div', { class: 'excerpt', text: item.content }));
+  } else if (!readingZh()) {
+    // 阅读语言是英文：直接看原文，不自动翻译
+    if (item.content) out.push(h('div', { class: 'label', text: '原文' }), h('div', { class: 'excerpt', text: item.content }));
+  } else if (item.translation_zh) {
     out.push(h('div', { class: 'label', text: '中文翻译' }), h('div', { class: 'translation', text: item.translation_zh }));
+    if (item.content) out.push(origBox('原文（英文）', item.content));
   } else if (item.content) {
-    out.push(h('div', { class: 'label', text: item.lang === 'zh' ? '原文摘录' : '原文摘录（英文）' }), h('div', { class: 'excerpt', text: item.content }));
+    // 页面统一中文：英文条目打开时自动译一次（结果存在服务端，下次直接读）
+    out.push(h('div', { class: 'label', text: '中文翻译' }), trBox, origBox('原文（英文）', item.content));
+    trBox.textContent = state.meta?.llm.enabled ? '翻译中…' : '未配置模型，暂时只能看原文';
+    if (state.meta?.llm.enabled) autoTranslate(item, trBox);
   }
-  out.push(trBox);
   const actions = h('div', { class: 'actions' });
   actions.append(extLink(item.url, '阅读原文 ↗'));
-  if (item.lang !== 'zh' && !item.translation_zh && item.content) {
+  if (readingZh() && item.lang !== 'zh' && !item.translation_zh && item.content) {
     actions.append(
       h('button', {
         class: 'link',
         text: '翻译成中文',
         onclick: async (e) => {
           const b = e.currentTarget;
+          if (trBox.dataset.done) {
+            b.remove();
+            return;
+          }
           b.disabled = true;
           b.textContent = '翻译中…';
           try {
             const { translation } = await api(`/api/items/${item.id}/translate`, { method: 'POST', body: {} });
-            trBox.replaceChildren(h('div', { class: 'label', text: '中文翻译' }), h('div', { text: translation }));
+            trBox.replaceChildren(h('div', { text: translation }));
+            trBox.dataset.done = '1';
             b.remove();
           } catch (err) {
             toast(err.message);
@@ -362,6 +430,7 @@ async function loadItems(reset = true) {
     const { items } = await api(`/api/items?${p}`);
     if (reset) {
       state.items = [];
+      titleEls.clear();
       $('list').replaceChildren();
     }
     state.items.push(...items);
@@ -369,6 +438,7 @@ async function loadItems(reset = true) {
     state.cursor = items.length ? items[items.length - 1].published_at : state.cursor;
     $('more').hidden = items.length < 30;
     $('empty').hidden = state.items.length > 0;
+    void ensureTitles();
     const who = state.meta.profile?.name;
     $('empty').textContent =
       state.topic === FOCUS
@@ -413,6 +483,88 @@ function renderTopics() {
       h('button', { class: 'link', text: '调整', onclick: openFocusEditor }),
     );
   }
+  renderDigests();
+}
+
+// ---------------- 主题小结与趋势 ----------------
+/** 「我的关注」的一张个人小结：近期相关更新、与项目的关联、建议 */
+const DIGEST_FOCUS = 'focus';
+
+/** 选中某个主题时显示该主题的小结与趋势；「我的关注」下是一张个人化的小结（更新 / 与你的关系 / 建议） */
+function renderDigests() {
+  const ids = state.topic === FOCUS ? (state.interests.topics.length ? [DIGEST_FOCUS] : []) : state.topic ? [state.topic] : [];
+  $('digests').replaceChildren(...ids.map((id) => digestCard(id, true)));
+}
+
+/** 展开时才向服务端取；还没有时可以手动生成，已有的可以手动更新 */
+function digestCard(topicId, startOpen) {
+  const focusOn = topicId === DIGEST_FOCUS;
+  const name = focusOn ? '我的关注' : topicLabel(topicId);
+  const suffix = focusOn ? '更新、关联与建议' : '小结与趋势';
+  let open = startOpen;
+  let loaded = false;
+  let busy = false;
+  let digest = null;
+  let err = '';
+  let refsOpen = false;
+  const head = h('div', { class: 'digest-head' });
+  const body = h('div', { class: 'digest-body brief' });
+  const card = h('section', { class: 'digest', 'aria-label': `${name} ${suffix}` }, head, body);
+  const load = async () => {
+    try {
+      digest = (await api(`/api/digest?topic=${encodeURIComponent(topicId)}`)).digest;
+    } catch (e) {
+      err = e.message;
+    }
+    loaded = true;
+    draw();
+  };
+  const refresh = async () => {
+    busy = true;
+    draw();
+    try {
+      digest = (await api('/api/digest', { method: 'POST', body: { topic: topicId } })).digest;
+      err = '';
+    } catch (e) {
+      toast(e.message);
+    } finally {
+      busy = false;
+      draw();
+    }
+  };
+  function draw() {
+    head.replaceChildren(
+      ...[
+        h('button', { type: 'button', class: 'digest-title', 'aria-expanded': open ? 'true' : 'false', text: `${open ? '▾' : '▸'} ${name} · ${suffix}`, onclick: () => { open = !open; if (open && !loaded) load(); draw(); } }),
+        open && digest ? h('span', { class: 'muted', text: `基于近 ${digest.days} 天 ${digest.items.length} 条 · ${ago(digest.created_at)}更新` }) : null,
+        h('span', { class: 'spacer' }),
+        open && state.meta?.llm.enabled ? h('button', { type: 'button', class: 'link', disabled: busy, text: busy ? '生成中…' : digest ? '更新' : '生成', onclick: refresh }) : null,
+      ].filter(Boolean),
+    );
+    body.hidden = !open;
+    if (!open) return;
+    if (!loaded) return body.replaceChildren(h('p', { class: 'muted', text: '加载中…' }));
+    if (err) return body.replaceChildren(h('p', { class: 'muted', text: err }));
+    if (!digest)
+      return body.replaceChildren(
+        h('p', {
+          class: 'muted',
+          text: focusOn
+            ? '还没有小结。近 7 天有关注方向里已分析的资讯后可以随采集自动生成，也可以点「生成」，会结合你的项目与记忆写关联和建议。'
+            : '还没有这个主题的小结。近 7 天已分析的条目达到 3 条后会随采集自动生成，也可以点「生成」。',
+        }),
+      );
+    const nodes = renderMarkdown(digest.content, digest.items);
+    const refs = nodes.length && nodes[nodes.length - 1].className === 'refs' ? nodes.pop() : null;
+    if (refs) {
+      refs.hidden = !refsOpen;
+      nodes.push(h('button', { type: 'button', class: 'link', text: `${refsOpen ? '收起' : '查看'}来源（${digest.items.length}）`, onclick: () => { refsOpen = !refsOpen; draw(); } }), refs);
+    }
+    body.replaceChildren(...nodes);
+  }
+  if (open) load();
+  draw();
+  return card;
 }
 
 // ---------------- 我的关注 ----------------
@@ -474,7 +626,7 @@ async function regenerateToday(btn) {
       `将重新生成今天（${day}）的情报：`,
       pre.deleted ? `1. 删除今天发布的 ${pre.deleted} 条${keep ? `（${keep}的保留）` : ''}` : '1. 今天暂无可删除的条目',
       `2. 重新获取全部 ${pre.sources} 个信息源（忽略缓存）并重新分析`,
-      '3. 更新今日简报',
+      '3. 重新生成各主题的小结与趋势',
       '已删除的条目无法恢复；信息源里已经下架的内容不会回来。继续？',
     ].join('\n');
     if (!confirm(msg)) return;
@@ -562,7 +714,7 @@ async function refreshStatus() {
   }
 }
 
-// ---------------- 简报 ----------------
+// ---------------- Markdown 渲染 ----------------
 /** 把模型输出的简化 Markdown 转为 DOM（全部 textContent，不解析 HTML）；[n] 映射为服务端给出的来源链接 */
 /** opts（Wiki 用）：wikiLink(slug, 文字)、cite(doc, ord)、image(id, alt) 分别返回 [[链接]]、[^doc:ord] 引用、![](asset:id) 图片的节点；不传时行为不变 */
 function renderMarkdown(content, refList = [], opts = {}) {
@@ -649,28 +801,23 @@ function renderMarkdown(content, refList = [], opts = {}) {
   return nodes;
 }
 
-function renderBrief(b) {
-  const box = $('brief');
-  if (!b) {
-    $('brief-time').textContent = '';
-    box.replaceChildren(h('p', { class: 'empty', text: '还没有简报。' }));
-    return;
-  }
-  $('brief-time').textContent = `生成于 ${new Date(b.created_at).toLocaleString('zh-CN')}`;
-  box.replaceChildren(...renderMarkdown(b.content, b.items));
-}
-
-async function loadBrief() {
-  try {
-    const { brief } = await api('/api/brief');
-    renderBrief(brief);
-  } catch (e) {
-    toast(e.message);
-  }
-}
-
 // ---------------- 信息源 ----------------
-const srcState = { list: [], query: '', editing: null, profiles: [], active: '', showOthers: false };
+const srcState = { list: [], query: '', editing: null, profiles: [], active: '', general: null, showOthers: false };
+
+/** 通用源（政策 / 楼市 / 财经股票）：按 profiles.json 里的分组列出，每组一次，没归组的放到「其它」 */
+function generalGroups(rows) {
+  const cats = srcState.general?.categories ?? [];
+  const byId = new Map(rows.map((s) => [s.id, s]));
+  const used = new Set();
+  const out = cats.map((c) => {
+    const list = (c.sourceIds ?? []).map((id) => byId.get(id)).filter((s) => s && !used.has(s.id));
+    for (const s of list) used.add(s.id);
+    return { label: c.label, list };
+  });
+  const rest = rows.filter((s) => !used.has(s.id));
+  if (rest.length) out.push({ label: '其它', list: rest });
+  return out.filter((g) => g.list.length);
+}
 
 function renderProfiles() {
   const cur = srcState.profiles.find((p) => p.id === srcState.active);
@@ -693,6 +840,9 @@ function renderProfiles() {
         h('div', { text: `关注点：${cur.focus.join('、')}` }),
         h('div', { class: 'muted', text: `为什么是这些源：${cur.why}` }),
         h('div', { class: 'muted', text: `共 ${cur.count} 个内置信息源、${cur.topicCount} 个主题（按钮上的数字是信息源数量）` }),
+        srcState.general
+          ? h('div', { class: 'muted', text: `另有 ${srcState.general.count} 个通用信息源（${srcState.general.categories.map((c) => c.label).join('、')}），不属于任何身份，在下面的「通用」里单独配置` })
+          : null,
       ),
     );
   }
@@ -719,7 +869,10 @@ async function loadProfiles() {
     const r = await api('/api/profiles');
     srcState.profiles = r.profiles;
     srcState.active = r.active;
+    srcState.general = r.general ?? null;
     renderProfiles();
+    // 通用块的分组来自这里；信息源可能先到，补一次渲染
+    if (srcState.list.length) renderSources();
   } catch (e) {
     toast(e.message);
   }
@@ -727,11 +880,11 @@ async function loadProfiles() {
 
 async function switchProfile(p) {
   if (p.id === srcState.active) return;
-  const msg = `切换为「${p.name}」：启用该身份的 ${p.count} 个内置信息源，停用其它内置信息源。\n你对内置源做过的启用 / 停用调整会被重置；自己添加的源不受影响，已抓取的条目会保留。继续？`;
+  const msg = `切换为「${p.name}」：启用该身份的 ${p.count} 个内置信息源，停用其它身份的内置信息源。\n你对内置源做过的启用 / 停用调整会被重置；通用信息源和自己添加的源不受影响，已抓取的条目会保留。继续？`;
   if (!confirm(msg)) return;
   try {
     const r = await api('/api/profiles/activate', { method: 'POST', body: { id: p.id } });
-    toast(`已切换为「${r.name}」，启用 ${r.enabled} 个信息源；下一轮采集（每小时）或点「刷新」后出现新内容`);
+    toast(`已切换为「${r.name}」，启用 ${r.enabled} 个信息源${r.kept ? `，保留 ${r.kept} 个通用信息源` : ''}；下一轮采集（每小时）或点「刷新」后出现新内容`);
     srcState.showOthers = false;
     await Promise.all([loadProfiles(), loadSources()]);
     await reloadScope();
@@ -780,13 +933,60 @@ function sourceEditRow(s) {
   );
 }
 
+/** 单个信息源一行：状态点、名称、抓取情况、启用开关；自定义源多出编辑 / 删除 */
+function sourceRow(s) {
+  if (srcState.editing === s.id) return sourceEditRow(s);
+  const ok = s.last_ok_at && (!s.last_error || s.last_ok_at >= s.last_fetch_at);
+  const info = s.last_error ? s.last_error : s.last_fetch_at ? `${ago(s.last_fetch_at)} · 共 ${s.item_count} 条` : '未抓取';
+  return h(
+    'div',
+    { class: 'src' },
+    h('span', { class: `dot ${s.last_error ? 'bad' : ok ? 'ok' : ''}`, title: s.last_error || '' }),
+    h('span', { class: 'name' }, extLink(s.url, s.name)),
+    h('span', { class: 'info', text: info }),
+    h('input', {
+      type: 'checkbox',
+      checked: s.enabled ? true : null,
+      title: '启用',
+      onchange: async (e) => {
+        try {
+          await api(`/api/sources/${encodeURIComponent(s.id)}/toggle`, { method: 'POST', body: { enabled: e.target.checked } });
+          s.enabled = e.target.checked ? 1 : 0;
+        } catch (err) {
+          toast(err.message);
+          e.target.checked = !e.target.checked;
+        }
+      },
+    }),
+    s.custom ? h('button', { class: 'link', text: '编辑', onclick: () => ((srcState.editing = s.id), renderSources()) }) : null,
+    s.custom
+      ? h('button', {
+          class: 'link',
+          text: '删除',
+          onclick: async () => {
+            if (!confirm(`删除「${s.name}」及其全部条目？`)) return;
+            try {
+              await api(`/api/sources/${encodeURIComponent(s.id)}`, { method: 'DELETE' });
+              loadSources();
+            } catch (err) {
+              toast(err.message);
+            }
+          },
+        })
+      : null,
+  );
+}
+
 function renderSources() {
   const q = srcState.query.trim();
-  // 默认只显示当前身份的源（含自定义源，以及手动启用了的其它源）；搜索时在全部源里找
-  const mine = srcState.list.filter((s) => s.in_profile !== false || s.enabled);
-  const others = srcState.list.filter((s) => !mine.includes(s));
-  const pool = q || srcState.showOthers ? srcState.list : mine;
+  // 通用源（政策 / 楼市 / 财经股票）不属于任何身份，单独成块；身份块只显示当前身份的源与自定义源
+  const general = srcState.list.filter((s) => s.general);
+  const own = srcState.list.filter((s) => !s.general);
+  const mine = own.filter((s) => s.in_profile !== false || s.enabled);
+  const others = own.filter((s) => !mine.includes(s));
+  const pool = q || srcState.showOthers ? own : mine;
   const shown = pool.filter((s) => srcMatches(s, q));
+  const shownGeneral = general.filter((s) => srcMatches(s, q));
   const cur = srcState.profiles.find((p) => p.id === srcState.active);
   const byGrp = new Map();
   for (const s of shown) {
@@ -794,7 +994,7 @@ function renderSources() {
     byGrp.get(s.grp).push(s);
   }
   const summary = q
-    ? `在全部 ${srcState.list.length} 个信息源中匹配 ${shown.length} 个`
+    ? `在全部 ${srcState.list.length} 个信息源中匹配 ${shown.length + shownGeneral.length} 个`
     : `${cur ? `「${cur.name}」` : '当前'}的 ${mine.length} 个信息源，已启用 ${mine.filter((s) => s.enabled).length} 个${srcState.showOthers ? `；另含其它身份的 ${others.length} 个` : ''}`;
   const nodes = [
     h(
@@ -806,55 +1006,22 @@ function renderSources() {
         : null,
     ),
   ];
-  if (!shown.length) nodes.push(h('p', { class: 'empty', text: q ? '没有匹配的信息源。' : '这个身份下还没有信息源。' }));
+  if (!shown.length && !shownGeneral.length) nodes.push(h('p', { class: 'empty', text: q ? '没有匹配的信息源。' : '这个身份下还没有信息源。' }));
   for (const [grp, list] of byGrp) {
     nodes.push(h('div', { class: 'grp-title', text: state.meta.groups[grp] ?? grp }));
-    for (const s of list) {
-      if (srcState.editing === s.id) {
-        nodes.push(sourceEditRow(s));
-        continue;
-      }
-      const ok = s.last_ok_at && (!s.last_error || s.last_ok_at >= s.last_fetch_at);
-      const info = s.last_error ? s.last_error : s.last_fetch_at ? `${ago(s.last_fetch_at)} · 共 ${s.item_count} 条` : '未抓取';
-      nodes.push(
-        h(
-          'div',
-          { class: 'src' },
-          h('span', { class: `dot ${s.last_error ? 'bad' : ok ? 'ok' : ''}`, title: s.last_error || '' }),
-          h('span', { class: 'name' }, extLink(s.url, s.name)),
-          h('span', { class: 'info', text: info }),
-          h('input', {
-            type: 'checkbox',
-            checked: s.enabled ? true : null,
-            title: '启用',
-            onchange: async (e) => {
-              try {
-                await api(`/api/sources/${encodeURIComponent(s.id)}/toggle`, { method: 'POST', body: { enabled: e.target.checked } });
-                s.enabled = e.target.checked ? 1 : 0;
-              } catch (err) {
-                toast(err.message);
-                e.target.checked = !e.target.checked;
-              }
-            },
-          }),
-          s.custom ? h('button', { class: 'link', text: '编辑', onclick: () => ((srcState.editing = s.id), renderSources()) }) : null,
-          s.custom
-            ? h('button', {
-                class: 'link',
-                text: '删除',
-                onclick: async () => {
-                  if (!confirm(`删除「${s.name}」及其全部条目？`)) return;
-                  try {
-                    await api(`/api/sources/${encodeURIComponent(s.id)}`, { method: 'DELETE' });
-                    loadSources();
-                  } catch (err) {
-                    toast(err.message);
-                  }
-                },
-              })
-            : null,
-        ),
-      );
+    for (const s of list) nodes.push(sourceRow(s));
+  }
+  // 通用大类：所有身份共用，切换身份不改这里的启用状态
+  const g = srcState.general;
+  if (g && shownGeneral.length) {
+    nodes.push(
+      h('div', { class: 'grp-title general' }, `${g.name} · 所有身份共用`),
+      h('p', { class: 'muted src-note', text: g.why }),
+      h('p', { class: 'muted src-summary', text: `${g.name}共 ${general.length} 个信息源，已启用 ${general.filter((s) => s.enabled).length} 个` }),
+    );
+    for (const cat of generalGroups(shownGeneral)) {
+      nodes.push(h('div', { class: 'grp-title sub', text: cat.label }));
+      for (const s of cat.list) nodes.push(sourceRow(s));
     }
   }
   $('sources').replaceChildren(...nodes);
@@ -1905,7 +2072,59 @@ async function submitPm(e) {
   }
 }
 
-// ---------------- 我的记忆 ----------------
+// ---------------- 我的（个人信息 + 记忆） ----------------
+const USER_LANGS = [
+  ['zh', '中文'],
+  ['en', 'English'],
+];
+const USER_TZ = ['Asia/Shanghai', 'Asia/Hong_Kong', 'Asia/Tokyo', 'Europe/London', 'America/New_York', 'America/Los_Angeles', 'UTC'];
+
+/** 个人信息卡片：阅读语言决定标题和正文的显示语言，城市与时区用于通用内容（政策、财经）的判断 */
+let userPanelKey = '';
+function renderUserPanel() {
+  const u = state.meta?.user ?? { name: '', lang: 'zh', city: '', timezone: '' };
+  // 数据没变就不重建，避免整理记忆时的轮询把正在输入的内容清掉
+  const key = JSON.stringify(u);
+  if (key === userPanelKey && $('user-panel').children.length) return;
+  userPanelKey = key;
+  const name = h('input', { name: 'name', maxlength: '40', value: u.name, placeholder: '例如 老王（可留空）', 'aria-label': '称呼' });
+  const lang = h('select', { name: 'lang', 'aria-label': '阅读语言' });
+  for (const [v, label] of USER_LANGS) lang.append(h('option', { value: v, text: label }));
+  lang.value = u.lang;
+  const city = h('input', { name: 'city', maxlength: '60', value: u.city, placeholder: '例如 深圳', 'aria-label': '所在城市' });
+  const tz = h('input', { name: 'timezone', maxlength: '60', value: u.timezone, placeholder: '例如 Asia/Shanghai', 'aria-label': '时区', list: 'tz-list' });
+  const tzs = h('datalist', { id: 'tz-list' }, ...USER_TZ.map((z) => h('option', { value: z, text: z })));
+  const save = h('button', { type: 'button', text: '保存' });
+  save.addEventListener('click', async () => {
+    save.disabled = true;
+    try {
+      const r = await api('/api/user', { method: 'PUT', body: { name: name.value, lang: lang.value, city: city.value, timezone: tz.value } });
+      state.meta.user = r.user;
+      toast('已保存');
+      renderMemory();
+      loadItems();
+    } catch (e) {
+      toast(e.message);
+    } finally {
+      save.disabled = false;
+    }
+  });
+  $('user-panel').replaceChildren(
+    h('div', { class: 'grp-title', text: '个人信息' }),
+    h('p', { class: 'muted mem-intro', text: '只存在本机。阅读语言决定标题与正文用哪种语言显示；城市和时区用来判断政策、楼市、财经这类通用内容与你有多相关。' }),
+    h(
+      'div',
+      { class: 'user-grid' },
+      h('label', { class: 'field' }, h('span', { class: 'muted', text: '称呼' }), name),
+      h('label', { class: 'field' }, h('span', { class: 'muted', text: '阅读语言' }), lang),
+      h('label', { class: 'field' }, h('span', { class: 'muted', text: '所在城市' }), city),
+      h('label', { class: 'field' }, h('span', { class: 'muted', text: '时区' }), tz, tzs),
+    ),
+    h('div', { class: 'row user-actions' }, save),
+  );
+}
+
+// ---------------- 我的记忆（画像、条目、变化、技能） ----------------
 const MEM_KINDS = ['fact', 'preference', 'decision', 'interest'];
 const MEM_LABEL = { fact: '事实', preference: '偏好', decision: '决定', interest: '关注' };
 const OP_LABEL = { add: '新增', update: '修改', delete: '删除', profile: '画像' };
@@ -1978,6 +2197,7 @@ function renderMemory(keepEditors = false) {
   $('mem-run').disabled = !d.llm || d.running;
   $('mem-clear').disabled = false;
   if (!keepEditors) {
+    renderUserPanel();
     $('mem-profile').replaceChildren(...renderProfileBox(d.profile));
     $('mem-items').replaceChildren(...MEM_KINDS.map((k) => renderMemGroup(k, d.memories.filter((m) => m.kind === k))));
   }
@@ -2138,10 +2358,9 @@ function show(view, opts = {}) {
   }
   $('intel-tabs').hidden = top !== 'intel';
   for (const b of document.querySelectorAll('.tabs button')) b.classList.toggle('on', b.dataset.view === top);
-  for (const v of ['feed', 'brief', 'pm', 'compliance', 'growth', 'kb', 'memory', 'sources']) $(`view-${v}`).hidden = v !== view;
+  for (const v of ['feed', 'pm', 'compliance', 'growth', 'kb', 'memory', 'sources']) $(`view-${v}`).hidden = v !== view;
   $('q').hidden = view !== 'feed';
   if (view === 'kb' && !opts.skipLoad) kb.load();
-  if (view === 'brief') loadBrief();
   if (view === 'sources') {
     loadProfiles();
     loadSources();
@@ -2166,7 +2385,6 @@ async function init() {
   state.meta = meta;
   state.interests = prefs.interests;
   if (state.interests.topics.length) state.topic = FOCUS;
-  $('brief-focus').checked = state.interests.topics.length > 0;
   for (const [k, v] of Object.entries(state.meta.groups)) $('grp').append(h('option', { value: k, text: v }));
   renderTopics();
   $('focus-edit').addEventListener('submit', saveFocus);
@@ -2214,20 +2432,6 @@ async function init() {
   $('logout').addEventListener('click', async () => {
     await api('/api/logout', { method: 'POST', body: {} }).catch(() => {});
     location.replace('/login');
-  });
-  $('brief-gen').addEventListener('click', async (e) => {
-    const b = e.currentTarget;
-    b.disabled = true;
-    b.textContent = '生成中…';
-    try {
-      const { brief } = await api('/api/brief', { method: 'POST', body: { focus: $('brief-focus').checked } });
-      renderBrief(brief);
-    } catch (err) {
-      toast(err.message);
-    } finally {
-      b.disabled = false;
-      b.textContent = '生成今日简报';
-    }
   });
   $('src-search').addEventListener('input', (e) => {
     srcState.query = e.target.value;

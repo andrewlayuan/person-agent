@@ -11,7 +11,7 @@
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning apps/server/main.ts",
     "radar:run": "node --disable-warning=ExperimentalWarning apps/server/cli.ts run",
-    "brief": "node --disable-warning=ExperimentalWarning apps/server/cli.ts brief",
+    "digest": "node --disable-warning=ExperimentalWarning apps/server/cli.ts digest",
     "hash-password": "node --disable-warning=ExperimentalWarning scripts/hash-password.ts",
     "mcp": "node --disable-warning=ExperimentalWarning mcp/opc-radar/server.ts",
     "dsh:web": "bash scripts/dsh-web.sh",

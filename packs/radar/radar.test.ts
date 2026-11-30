@@ -19,13 +19,18 @@ test('标题相似度识别转载', () => {
   assert.ok(titleSimilarity(normTitle('Mem0 adds graph memory'), normTitle('Pipecat 1.0 released')) < 0.2);
 });
 
-test('主题匹配：短词按整词', () => {
+test('主题匹配：短词按整词；技术身份的六个主题与四个通用主题都能命中', () => {
   const m = new TopicMatcher(loadTopics());
-  assert.ok(m.match('A new RAG pipeline with rerankers').includes('rag'));
-  assert.ok(!m.match('Paragraph about storage').includes('rag'));
-  assert.ok(m.match('Realtime voice agent with LiveKit').includes('voice'));
-  assert.ok(m.match('Anthropic Skills 与 MCP 工具调用').includes('skills'));
-  assert.ok(m.match('长期记忆 for agents').includes('memory'));
+  assert.ok(m.match('A new RAG pipeline with rerankers').includes('agent'));
+  assert.ok(!m.match('Paragraph about storage').includes('agent'));
+  assert.ok(m.match('Anthropic Skills 与 MCP 工具调用').includes('agent'));
+  assert.ok(m.match('Qwen 发布新一代多模态模型').includes('llm'));
+  assert.ok(m.match('一人公司与数字员工：AI Native 组织的雏形').includes('ai-native-org'));
+  assert.ok(m.match('A personal AI assistant that remembers everything').includes('personal-ai'));
+  assert.ok(m.match('A股、港股集体收涨，纳指创新高').includes('gen-stock'));
+  assert.ok(m.match('10 月商品房销售下滑，楼市仍在探底').includes('gen-property'));
+  assert.ok(m.match('国务院常务会议部署新一轮政策').includes('gen-cn-policy'));
+  assert.ok(m.match('Trump signs executive order on tariffs').includes('gen-us-policy'));
 });
 
 test('语言检测', () => {

@@ -7,7 +7,7 @@ import { listSkills } from './skills.ts';
 import { KIND_LABELS, getProfile, len, listMemories } from './store.ts';
 import type { Memory } from './store.ts';
 
-export type Purpose = 'pm' | 'brief' | 'analyze';
+export type Purpose = 'pm' | 'digest' | 'analyze';
 
 export interface UserContext {
   text: string;
@@ -33,7 +33,7 @@ export interface ContextView {
   skills?: { id: number; name: string }[];
 }
 
-const BUDGET: Record<Purpose, number> = { pm: 3000, brief: 1500, analyze: 600 };
+const BUDGET: Record<Purpose, number> = { pm: 3000, digest: 1500, analyze: 600 };
 const PM_OTHERS = 12;
 const PM_HISTORY = 3;
 const ANALYZE_PROFILE = 400;
@@ -118,7 +118,7 @@ export function userContext(db: DB, purpose: Purpose, opts: { query?: string; ex
     prefs = rank(all.filter((m) => m.kind === 'preference'), q, now);
     others = rank(all.filter((m) => m.kind !== 'preference'), q, now).slice(0, PM_OTHERS);
     if (q) hist = recallHistory(db, q, { exclude: opts.excludeReview, limit: PM_HISTORY });
-  } else if (purpose === 'brief') {
+  } else if (purpose === 'digest') {
     others = rank(all.filter((m) => m.kind === 'interest' || m.kind === 'decision'), q, now);
   } else {
     profile = cut(profile, ANALYZE_PROFILE);

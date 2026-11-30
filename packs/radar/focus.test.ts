@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { openDb } from '../../packages/core/db.ts';
 import type { Llm } from '../../packages/core/llm.ts';
-import { generateBrief, mergeTopics, retagPending } from './analyze.ts';
+import { mergeTopics, retagPending } from './analyze.ts';
 import { syncSources } from './collect.ts';
 import { getInterests, setInterests } from './prefs.ts';
 import { topicsOfProfile } from './profiles.ts';
@@ -76,8 +76,8 @@ test('我的关注按身份保存：在另一个身份下设置不会丢掉原�
   setInterests(db, fin, { topics: ['fi-policy'], minImportance: 3 }, topics);
   assert.deepEqual(getInterests(db, tech).topics, ['llm', 'hardware'], '切回 tech 关注还在');
   assert.deepEqual(getInterests(db, fin).topics, ['fi-policy']);
-  setInterests(db, tech, { topics: ['rag'], minImportance: 0 }, topics);
-  assert.deepEqual(getInterests(db, tech), { topics: ['rag'], minImportance: 0 });
+  setInterests(db, tech, { topics: ['agent'], minImportance: 0 }, topics);
+  assert.deepEqual(getInterests(db, tech), { topics: ['agent'], minImportance: 0 });
   assert.deepEqual(getInterests(db, fin).topics, ['fi-policy'], '金融的关注也没被覆盖');
   done();
 });
@@ -135,24 +135,5 @@ test('主题校准：按新主题清单重新归类，完成后不再重复', as
   assert.equal(rows[0].topics_rev, topicsRev(topics));
   assert.equal(await retagPending(db, llm, topics, 100), 0);
   assert.equal(calls, 1);
-  done();
-});
-
-test('按我的关注生成简报：只纳入关注主题，并标注范围', async () => {
-  const { db, done } = tmpDb();
-  const ins = db.prepare(
-    "INSERT INTO items(source_id, url, title, norm_title, published_at, fetched_at, topics, title_zh, summary_zh, analyzed_at, importance) VALUES ('openai', ?, ?, '', ?, ?, ?, ?, ?, 1, 4)",
-  );
-  const now = Date.now();
-  ins.run('https://x.com/1', 'GPU', now, now, '["hardware"]', '新 GPU', 's');
-  ins.run('https://x.com/2', 'RAG', now, now, '["rag"]', 'RAG 框架', 's');
-  let prompt = '';
-  const llm = fakeLlm({ chat: (m) => ((prompt = m[1].content), '## 今日要点\n- 新 GPU 发布 [1] https://evil.example/x') });
-  const b = await generateBrief(db, llm, topics, 24, ['hardware', 'bogus']);
-  assert.match(prompt, /新 GPU/);
-  assert.doesNotMatch(prompt, /RAG 框架/);
-  assert.match(b.content, /^范围：我的关注（AI 硬件）/);
-  assert.doesNotMatch(b.content, /https?:/);
-  assert.equal(b.items.length, 1);
   done();
 });

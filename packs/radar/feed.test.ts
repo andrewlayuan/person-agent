@@ -37,7 +37,7 @@ const docs = (db: DB) => db.prepare('SELECT id, kind, title, item_id, folder_id 
 test('日报：昨天重要度 ≥3 的条目汇总成一份笔记，按主题分组，归并的来源并入；只生成一次', () => {
   const { db, done } = tmpDb();
   const a = add(db, { pub: at(24, 9), imp: 5, title: '重磅发布' });
-  const b = add(db, { pub: at(24, 12), imp: 3, topics: ['multimodal'], title: '多模态进展' });
+  const b = add(db, { pub: at(24, 12), imp: 3, topics: ['agent'], title: '多模态进展' });
   add(db, { pub: at(24, 15), imp: 4, topics: [], title: '无主题的' });
   add(db, { pub: at(24, 16), imp: 2, title: '重要度太低' });
   add(db, { pub: at(24, 17), imp: 4, dup: a, title: '已并入的' });
@@ -56,7 +56,7 @@ test('日报：昨天重要度 ≥3 的条目汇总成一份笔记，按主题�
   for (const t of ['重磅发布', '多模态进展', '无主题的']) assert.ok(body.includes(t), t);
   for (const t of ['重要度太低', '已并入的', '前天的', '今天的', '还没分析']) assert.ok(!body.includes(t), `不应包含 ${t}`);
   assert.match(body, /## 大模型[\s\S]*重磅发布/);
-  assert.match(body, /## 多模态[\s\S]*多模态进展/);
+  assert.match(body, /## Agent[\s\S]*多模态进展/);
   assert.match(body, /## 其他[\s\S]*无主题的/);
   assert.match(body, /另有 1 个来源/, '被并入的条目体现为「另有 N 个来源」');
   void b;

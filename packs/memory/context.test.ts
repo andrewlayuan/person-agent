@@ -47,7 +47,7 @@ test('trigramOverlap：包含关系为 1，无交集为 0，短于 3 字为 0', 
 
 test('userContext：全空返回空文本', () => {
   const { db, done } = tmp();
-  for (const p of ['pm', 'brief', 'analyze'] as const) assert.deepEqual(userContext(db, p, { query: '合同审查', now: T }), { text: '', memoryIds: [], reviewIds: [] });
+  for (const p of ['pm', 'digest', 'analyze'] as const) assert.deepEqual(userContext(db, p, { query: '合同审查', now: T }), { text: '', memoryIds: [], reviewIds: [] });
   done();
 });
 
@@ -80,23 +80,23 @@ test('userContext：各 purpose 不超预算，截断顺序为历史 → 其他�
   assert.ok(pm.text.includes('画'.repeat(1400)));
 
   setProfile(db, '像'.repeat(1500));
-  const brief = userContext(db, 'brief', { now: T });
-  assert.ok(len(brief.text) <= 1500);
-  assert.ok(brief.text.includes('像'.repeat(1300)));
-  assert.deepEqual(brief.memoryIds, []);
+  const digest = userContext(db, 'digest', { now: T });
+  assert.ok(len(digest.text) <= 1500);
+  assert.ok(digest.text.includes('像'.repeat(1300)));
+  assert.deepEqual(digest.memoryIds, []);
   const an = userContext(db, 'analyze', { now: T });
   assert.ok(len(an.text) <= 600);
   done();
 });
 
-test('userContext：brief 只含 interest/decision；analyze 只含画像前 400 字与 interest', () => {
+test('userContext：digest 只含 interest/decision；analyze 只含画像前 400 字与 interest', () => {
   const { db, done } = tmp();
   setProfile(db, '甲'.repeat(400) + '乙'.repeat(100));
   const i1 = mem(db, 'interest', '关注端侧 AI 硬件');
   const d1 = mem(db, 'decision', '不做独立 App');
   mem(db, 'fact', '在做律所工具');
   mem(db, 'preference', '先给结论');
-  const b = userContext(db, 'brief', { now: T });
+  const b = userContext(db, 'digest', { now: T });
   assert.deepEqual(new Set(b.memoryIds), new Set([i1, d1]));
   assert.ok(b.text.includes('乙'));
   const a = userContext(db, 'analyze', { now: T });
@@ -110,7 +110,7 @@ test('userContext 只读，不更新 hits；touchMemories 才更新 hits/last_us
   const id = mem(db, 'interest', '关注端侧 AI 硬件');
   const other = mem(db, 'fact', '在做律所工具');
   const row = (x: number) => ({ ...(db.prepare('SELECT hits, last_used_at FROM memories WHERE id = ?').get(x) as object) });
-  for (const p of ['analyze', 'brief', 'pm'] as const) assert.ok(userContext(db, p, { query: '端侧 AI 硬件', now: T }).memoryIds.includes(id));
+  for (const p of ['analyze', 'digest', 'pm'] as const) assert.ok(userContext(db, p, { query: '端侧 AI 硬件', now: T }).memoryIds.includes(id));
   assert.deepEqual(row(id), { hits: 0, last_used_at: null });
   touchMemories(db, [id], T);
   assert.deepEqual(row(id), { hits: 1, last_used_at: T });

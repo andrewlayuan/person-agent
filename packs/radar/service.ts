@@ -2,20 +2,24 @@ import type { AppConfig } from '../../packages/core/config.ts';
 import type { DB } from '../../packages/core/db.ts';
 import { Llm } from '../../packages/core/llm.ts';
 import { Reach } from '../../packages/core/reach.ts';
-import { analyzePending, retagPending } from './analyze.ts';
+import { analyzePending, retagPending, translatePendingTitles } from './analyze.ts';
 import { clusterRecent } from './cluster.ts';
 import { collectOnce, resetSourceCache, syncSources } from './collect.ts';
+import { refreshDigests } from './digest.ts';
 import { enrichPending } from './enrich.ts';
 import { feedWiki } from './feed.ts';
 import { purgeItems } from './purge.ts';
 import type { PurgeRange } from './purge.ts';
-import { lensFor, migrateLegacyProfile } from './profiles.ts';
+import { getInterests } from './prefs.ts';
+import { getActiveProfile, lensFor, migrateLegacyProfile } from './profiles.ts';
 import { TopicMatcher, loadTopics } from './text.ts';
 import type { Lens } from './text.ts';
 import type { Topic } from './text.ts';
 
 /** 每轮最多重新归类的历史条目数（40 条/次模型调用） */
 const RETAG_PER_RUN = 1200;
+/** 每轮最多补译的英文标题数（20 条/次模型调用） */
+const TITLE_PER_RUN = 60;
 
 export interface RunState {
   running: boolean;
@@ -36,12 +40,15 @@ export class Radar {
   private timer: NodeJS.Timeout | null = null;
   private log: (s: string) => void;
   private analyzeContext?: () => string;
+  /** 「我的关注」小结用的用户背景（画像、关注与决定的记忆） */
+  private digestContext?: () => string;
 
-  constructor(db: DB, cfg: AppConfig, log: (s: string) => void = (s) => console.log(s), opts: { analyzeContext?: () => string } = {}) {
+  constructor(db: DB, cfg: AppConfig, log: (s: string) => void = (s) => console.log(s), opts: { analyzeContext?: () => string; digestContext?: () => string } = {}) {
     this.db = db;
     this.cfg = cfg;
     this.log = log;
     this.analyzeContext = opts.analyzeContext;
+    this.digestContext = opts.digestContext;
     this.llm = new Llm(cfg.llm);
     this.reach = new Reach();
     this.topics = loadTopics();
@@ -90,6 +97,14 @@ export class Radar {
         }
       }
       if (this.llm.enabled) {
+        this.state.phase = '标题翻译';
+        try {
+          // 列表统一显示中文：分析还没轮到的英文条目也先把标题译好
+          const n = await translatePendingTitles(this.db, this.llm, TITLE_PER_RUN, this.log);
+          if (n) this.log(`  标题翻译：${n} 条`);
+        } catch (e) {
+          this.log(`  标题翻译出错：${e instanceof Error ? e.message : e}`);
+        }
         try {
           const n = feedWiki(this.db);
           if (n) this.log(`  情报入知识库：${n} 份（日报或与你相关的资讯），稍后由 Wiki 编入`);
@@ -101,6 +116,21 @@ export class Radar {
         this.state.phase = '主题校准';
         const n = await retagPending(this.db, this.llm, this.topics, RETAG_PER_RUN, this.log);
         if (n) this.log(`  主题校准：${n} 条`);
+        // 主题小结放在校准之后：条目的主题归类稳定了再总结。重新生成时全部重做，平时只补缺的、更新有新内容的
+        this.state.phase = '主题小结';
+        try {
+          const lens = this.profileLens();
+          const focus = getInterests(this.db, lens.topics).topics;
+          const d = await refreshDigests(this.db, this.llm, lens, getActiveProfile(this.db), {
+            force: !!opts.regenerate,
+            log: this.log,
+            focus,
+            context: this.digestContext?.(),
+          });
+          if (d) this.log(`  主题小结：更新 ${d} 项`);
+        } catch (e) {
+          this.log(`  主题小结出错：${e instanceof Error ? e.message : e}`);
+        }
       }
       this.db.prepare('UPDATE runs SET analyzed=?, finished_at=? WHERE id=?').run(analyzed, Date.now(), s.runId);
       const msg = `${regenNote}源成功 ${s.okSources}，失败 ${s.failedSources}，新增 ${s.newItems}，分析 ${analyzed}${this.llm.enabled ? '' : '（未配置 DEEPSEEK_API_KEY，跳过分析）'}`;

@@ -1,4 +1,4 @@
-// 我的记忆 · 技能与画像历史：技能卡片（按状态分组）、编辑表单、版本历史与差异、待采用的新版本、立即沉淀；画像版本历史与回退。
+// 我的 · 技能与画像历史：技能卡片（按状态分组）、编辑表单、版本历史与差异、待采用的新版本、立即沉淀；画像版本历史与回退。
 // 用户与模型文本只通过 textContent 写入。全部逻辑放在 initSkills 内（页面模拟器会把本文件内联进 app.js）
 export function initSkills({ h, api, toast, diffNodes, onProfileChange }) {
   const $ = (id) => document.getElementById(id);

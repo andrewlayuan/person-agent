@@ -1,0 +1,189 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { openDb } from '../../packages/core/db.ts';
+import type { DB } from '../../packages/core/db.ts';
+import type { Llm } from '../../packages/core/llm.ts';
+import { syncSources } from './collect.ts';
+import { DIGEST_LIMITS, DigestError, FOCUS_DIGEST, generateDigest, generateFocusDigest, getDigest, refreshDigests } from './digest.ts';
+import { applyProfile, lensFor } from './profiles.ts';
+import { loadTopics } from './text.ts';
+
+const topics = loadTopics();
+const byId = (id: string) => topics.find((t) => t.id === id)!;
+const HOUR = 3600 * 1000;
+type Msg = { role: string; content: string };
+
+function tmpDb(): { db: DB; done: () => void } {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opc-digest-'));
+  const db = openDb(path.join(dir, 't.db'));
+  syncSources(db);
+  return { db, done: () => (db.close(), fs.rmSync(dir, { recursive: true, force: true })) };
+}
+
+function add(
+  db: DB,
+  n: number,
+  topic: string,
+  o: { importance?: number; analyzedAt?: number; publishedAt?: number; source?: string; relevance?: number | null; relevanceZh?: string } = {},
+): number {
+  const now = Date.now();
+  return Number(
+    db
+      .prepare(
+        `INSERT INTO items(source_id, url, title, norm_title, published_at, fetched_at, topics, title_zh, summary_zh, analyzed_at, importance, relevance, relevance_zh)
+         VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        o.source ?? 'openai',
+        `https://a.com/${topic}/${n}`,
+        `T${n}`,
+        o.publishedAt ?? now - n * 1000,
+        now,
+        JSON.stringify([topic]),
+        `标题${n}`,
+        `摘要${n}`,
+        o.analyzedAt ?? now,
+        o.importance ?? 3,
+        o.relevance ?? null,
+        o.relevanceZh ?? null,
+      ).lastInsertRowid,
+  );
+}
+
+function fakeLlm(seen: Msg[][], out = '## 本期小结\n- 进展 [1] https://evil.example/x\n## 趋势分析\n- 方向 [2]', enabled = true): Llm {
+  return { enabled, chat: async (m: Msg[]) => (seen.push(m), out) } as unknown as Llm;
+}
+
+/** 切到该身份（同时启用它的信息源）并取它的口径 */
+const lensOf = (db: DB, profile: string) => (applyProfile(db, profile), lensFor(db, topics));
+
+test('generateDigest：只用该主题、启用源、重要度 ≥2 的条目；去掉链接；按身份保存并可读回', async () => {
+  const { db, done } = tmpDb();
+  for (let i = 1; i <= 3; i++) add(db, i, 'llm');
+  add(db, 4, 'hardware');
+  add(db, 5, 'llm', { importance: 1 });
+  add(db, 6, 'llm', { source: 'deepmind' });
+  const l = lensOf(db, 'tech');
+  db.prepare("UPDATE sources SET enabled = 0 WHERE id = 'deepmind'").run();
+  const seen: Msg[][] = [];
+  const d = await generateDigest(db, fakeLlm(seen), byId('llm'), l, 'tech');
+  assert.equal(d.items.length, 3);
+  const prompt = seen[0][1].content;
+  assert.match(prompt, /「大模型」主题近 7 天/);
+  assert.doesNotMatch(prompt, /T4|标题4|标题5|标题6/);
+  assert.match(prompt, /\[1\] \(OpenAI News｜重要度3｜\d\d-\d\d\) 标题\d：摘要\d/);
+  assert.doesNotMatch(d.content, /https?:/);
+  assert.match(d.content, /## 本期小结/);
+  assert.deepEqual(getDigest(db, 'tech', 'llm')?.items.map((x) => [x.n, x.title, x.url]), d.items.map((x) => [x.n, x.title, x.url]));
+  assert.equal(getDigest(db, 'product', 'llm'), null, '别的身份没有这份小结');
+  done();
+});
+
+test('generateDigest：条目不足不调模型；重新生成覆盖旧的；口吻随身份', async () => {
+  const { db, done } = tmpDb();
+  add(db, 1, 'product', { source: 'lenny' });
+  add(db, 2, 'product', { source: 'lenny' });
+  const seen: Msg[][] = [];
+  await assert.rejects(() => generateDigest(db, fakeLlm(seen), byId('product'), lensOf(db, 'product'), 'product'), DigestError);
+  assert.equal(seen.length, 0);
+  add(db, 3, 'product', { source: 'lenny' });
+  await generateDigest(db, fakeLlm(seen, '## 本期小结\n- 旧 [1]'), byId('product'), lensOf(db, 'product'), 'product', 1000);
+  assert.match(seen[0][0].content, /产品与设计情报分析师/);
+  assert.match(seen[0][1].content, /对产品决策、用户体验和竞品格局的启示/);
+  await generateDigest(db, fakeLlm(seen, '## 本期小结\n- 新 [1]'), byId('product'), lensOf(db, 'product'), 'product', 2000);
+  const g = getDigest(db, 'product', 'product')!;
+  assert.deepEqual([g.content, g.created_at], ['## 本期小结\n- 新 [1]', 2000]);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM topic_digests').get()!.n, 1);
+  done();
+});
+
+test('refreshDigests：补缺、6 小时内不重做、有新条目且超过间隔才重做、force 全部重做；条目不足的主题跳过', async () => {
+  const { db, done } = tmpDb();
+  const T0 = Date.now() + 60_000; // 晚于下面插入的条目
+  for (let i = 1; i <= 3; i++) add(db, i, 'llm');
+  for (let i = 1; i <= 3; i++) add(db, i, 'agent');
+  add(db, 1, 'hardware');
+  const l = lensOf(db, 'tech');
+  const seen: Msg[][] = [];
+  assert.equal(await refreshDigests(db, fakeLlm(seen), l, 'tech', { now: T0 }), 2);
+  assert.equal(seen.length, 2, '只为有 3 条以上的主题调用模型');
+  assert.ok(getDigest(db, 'tech', 'llm') && getDigest(db, 'tech', 'agent'));
+  assert.equal(getDigest(db, 'tech', 'hardware'), null);
+
+  assert.equal(await refreshDigests(db, fakeLlm(seen), l, 'tech', { now: T0 + HOUR }), 0, '没有变化不重做');
+  add(db, 9, 'llm', { analyzedAt: T0 + HOUR });
+  assert.equal(await refreshDigests(db, fakeLlm(seen), l, 'tech', { now: T0 + 2 * HOUR }), 0, '有新条目但没到 6 小时');
+  assert.equal(await refreshDigests(db, fakeLlm(seen), l, 'tech', { now: T0 + DIGEST_LIMITS.minIntervalMs + HOUR }), 1, '只重做有新条目的主题');
+  assert.equal(seen.length, 3);
+  assert.equal(await refreshDigests(db, fakeLlm(seen), l, 'tech', { now: T0 + 8 * HOUR, force: true }), 2);
+  assert.equal(await refreshDigests(db, fakeLlm([], '', false), l, 'tech', { force: true }), 0, '没配置模型不做');
+  done();
+});
+
+test('refreshDigests：一个主题失败不影响其它主题，并记日志', async () => {
+  const { db, done } = tmpDb();
+  for (let i = 1; i <= 3; i++) add(db, i, 'llm');
+  for (let i = 1; i <= 3; i++) add(db, i, 'agent');
+  const logs: string[] = [];
+  let n = 0;
+  const llm = { enabled: true, chat: async () => (n++ === 0 ? Promise.reject(new Error('boom')) : '## 本期小结\n- x [1]') } as unknown as Llm;
+  assert.equal(await refreshDigests(db, llm, lensOf(db, 'tech'), 'tech', { log: (s) => logs.push(s) }), 1);
+  assert.equal(logs.length, 1);
+  assert.match(logs[0], /主题小结失败.*boom/);
+  done();
+});
+
+test('generateFocusDigest：只用关注方向里相关的（或重要度高的）条目；带用户背景；按身份保存', async () => {
+  const { db, done } = tmpDb();
+  add(db, 1, 'llm', { relevance: 3, relevanceZh: '和你的合同审查工具直接相关', importance: 4 });
+  add(db, 2, 'agent', { relevance: 2, relevanceZh: '可复用的做法', importance: 3 });
+  add(db, 3, 'hardware', { importance: 5 });
+  add(db, 4, 'llm', { relevance: 0, importance: 3 });
+  add(db, 5, 'llm', { relevance: 1, importance: 3 });
+  add(db, 6, 'pm-method', { relevance: 3, importance: 5 });
+  const l = lensOf(db, 'tech');
+  const seen: Msg[][] = [];
+  const d = await generateFocusDigest(db, fakeLlm(seen), l, 'tech', ['llm', 'agent', 'hardware'], '## 关于用户\n- 在做律所合同审查工具');
+  assert.deepEqual(d.items.map((x) => x.id).sort((a, b) => a - b), [1, 2, 3].map((n) => (db.prepare('SELECT id FROM items WHERE title = ?').get(`T${n}`) as { id: number }).id), '相关的在前，不够时补重要度 ≥4 的');
+  const prompt = seen[0][1].content;
+  assert.match(prompt, /「大模型、Agent、AI 硬件」这些关注方向/);
+  assert.match(prompt, /与你相关：和你的合同审查工具直接相关/);
+  assert.match(prompt, /## 与你的关系/);
+  assert.match(prompt, /## 建议/);
+  assert.match(prompt, /在做律所合同审查工具/, '用户背景要进提示词');
+  assert.match(prompt, /只用于判断关联/);
+  assert.doesNotMatch(prompt, /T4|标题4|T5|标题5|T6|标题6/, '不相关或不属于关注方向的条目不进提示词');
+  assert.doesNotMatch(d.content, /https?:/);
+  assert.equal(getDigest(db, 'tech', FOCUS_DIGEST)?.content, d.content);
+  assert.equal(getDigest(db, 'product', FOCUS_DIGEST), null, '别的身份没有这份小结');
+  done();
+});
+
+test('generateFocusDigest：没有关注方向或没有条目时不调模型', async () => {
+  const { db, done } = tmpDb();
+  const seen: Msg[][] = [];
+  await assert.rejects(() => generateFocusDigest(db, fakeLlm(seen), lensOf(db, 'tech'), 'tech', []), DigestError);
+  await assert.rejects(() => generateFocusDigest(db, fakeLlm(seen), lensOf(db, 'tech'), 'tech', ['llm']), DigestError);
+  assert.equal(seen.length, 0);
+  done();
+});
+
+test('refreshDigests：有我的关注时补上这张小结，6 小时内不重做，有新相关条目才重做；没有关注时不生成', async () => {
+  const { db, done } = tmpDb();
+  const T0 = Date.now() + 60_000;
+  add(db, 1, 'llm', { relevance: 3, importance: 4, analyzedAt: T0 - 1000 });
+  const l = lensOf(db, 'tech');
+  const seen: Msg[][] = [];
+  assert.equal(await refreshDigests(db, fakeLlm(seen), l, 'tech', { now: T0, focus: ['llm'], context: '背景' }), 1);
+  assert.match(seen[0][1].content, /背景/);
+  assert.ok(getDigest(db, 'tech', FOCUS_DIGEST));
+  assert.equal(await refreshDigests(db, fakeLlm(seen), l, 'tech', { now: T0 + HOUR, focus: ['llm'] }), 0, '没有变化不重做');
+  add(db, 2, 'llm', { relevance: 2, importance: 3, analyzedAt: T0 + 2 * HOUR });
+  assert.equal(await refreshDigests(db, fakeLlm(seen), l, 'tech', { now: T0 + 2 * HOUR, focus: ['llm'] }), 0, '有新条目但没到 6 小时');
+  assert.equal(await refreshDigests(db, fakeLlm(seen), l, 'tech', { now: T0 + DIGEST_LIMITS.minIntervalMs + HOUR, focus: ['llm'] }), 1, '到点且有关注相关更新');
+  assert.equal(await refreshDigests(db, fakeLlm(seen), l, 'tech', { now: T0 + 8 * HOUR }), 0, '没有关注时不生成');
+  done();
+});

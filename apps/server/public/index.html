@@ -17,7 +17,7 @@
         <button data-view="pm" draggable="true" title="拖动排序，或用 Alt+方向键调整">产品顾问</button>
         <button data-view="growth" draggable="true" title="拖动排序，或用 Alt+方向键调整">运营</button>
         <button data-view="compliance" draggable="true" title="拖动排序，或用 Alt+方向键调整">合规</button>
-        <button data-view="memory" draggable="true" title="拖动排序，或用 Alt+方向键调整">我的记忆</button>
+        <button data-view="memory" draggable="true" title="拖动排序，或用 Alt+方向键调整">我的</button>
       </nav>
       <div class="bar-right">
         <input id="q" type="search" placeholder="搜索" autocomplete="off" maxlength="200">
@@ -62,24 +62,14 @@
         <label class="check"><input type="checkbox" id="starred"> 收藏</label>
         <label class="check" title="分析时判断为与你当前项目或关注相关的条目"><input type="checkbox" id="rel"> 与我相关</label>
         <span class="status" id="status"></span>
-        <button type="button" class="link" id="regen-open" title="删除今天发布的情报，重新获取所有信息源并重新分析、更新简报">重新生成今日</button>
+        <button type="button" class="link" id="regen-open" title="删除今天发布的情报，重新获取所有信息源并重新分析、重做各主题的小结与趋势">重新生成今日</button>
         <button type="button" class="link" id="purge-open" title="删除全部或某个日期区间的情报">清理…</button>
       </div>
       <div class="purge" id="purge-box" hidden></div>
+      <div class="digests" id="digests"></div>
       <ol class="list" id="list"></ol>
       <div class="more"><button id="more" class="ghost" hidden>加载更多</button></div>
       <p class="empty" id="empty" hidden>暂无内容。点右上角「刷新」开始采集。</p>
-    </section>
-
-    <section id="view-brief" hidden>
-      <div class="brief-head">
-        <span class="muted" id="brief-time"></span>
-        <span class="brief-actions">
-          <label class="check"><input type="checkbox" id="brief-focus"> 只看我的关注</label>
-          <button id="brief-gen">生成今日简报</button>
-        </span>
-      </div>
-      <article class="brief" id="brief"></article>
     </section>
 
     <section id="view-pm" hidden>
@@ -172,12 +162,13 @@
       </div>
     </section>
     <section id="view-memory" hidden>
-      <div class="pm-tabs kb-tabs" id="mem-tabs" role="tablist" aria-label="我的记忆"></div>
+      <div class="user-card" id="user-panel"></div>
+      <div class="pm-tabs kb-tabs" id="mem-tabs" role="tablist" aria-label="我的"></div>
       <div id="mem-main">
         <div class="brief-head">
           <span class="muted" id="mem-pending"></span>
         </div>
-        <p class="mem-intro muted">根据你在雷达和产品顾问里的操作自动整理，用来个性化分析、简报和评审。可以随时修改、撤销或清空。</p>
+        <p class="mem-intro muted">根据你在雷达和产品顾问里的操作自动整理，用来个性化分析和评审。可以随时修改、撤销或清空。</p>
         <div class="grp-title">画像</div>
         <div class="mem-profile" id="mem-profile"></div>
         <div class="sk-ph" id="mem-profile-hist"></div>

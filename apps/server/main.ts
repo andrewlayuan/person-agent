@@ -17,7 +17,9 @@ import { touchSkill } from '../../packs/memory/skills.ts';
 import { paragraphDiff, recordEvent } from '../../packs/memory/events.ts';
 import type { EventInput } from '../../packs/memory/events.ts';
 import { hasSensitive } from '../../packs/memory/sensitive.ts';
-import { analyzeItem, generateBrief, latestBrief, translateItem } from '../../packs/radar/analyze.ts';
+import { UserPrefsError, getUserPrefs, setUserPrefs, userInfoLine } from '../../packs/memory/user.ts';
+import { analyzeItem, translateItem, translateTitles, untranslatedTitles } from '../../packs/radar/analyze.ts';
+import { DigestError, FOCUS_DIGEST, generateDigest, generateFocusDigest, getDigest } from '../../packs/radar/digest.ts';
 import { GROUPS, collectOnce } from '../../packs/radar/collect.ts';
 import { SourceInputError, parseSourceInput, updateCustomSource } from '../../packs/radar/custom.ts';
 import type { SourceInput } from '../../packs/radar/custom.ts';
@@ -45,7 +47,14 @@ import { handleGrowthApi } from './growth-api.ts';
 
 const cfg = loadConfig({ requireAuth: true });
 const db = openDb(cfg.dbPath);
-const radar = new Radar(db, cfg, undefined, { analyzeContext: () => userContext(db, 'analyze').text });
+const radar = new Radar(db, cfg, undefined, {
+  analyzeContext: () => userContext(db, 'analyze').text,
+  digestContext: () => {
+    const info = userInfoLine(getUserPrefs(db));
+    const text = userContext(db, 'digest').text;
+    return info && text ? `${info}\n${text}` : info || text;
+  },
+});
 const skillKeeper = new SkillKeeper(db, radar.llm, { enabled: cfg.skillsEnabled, dailyCalls: cfg.skillDailyCalls });
 const keeper = new MemoryKeeper(db, radar.llm, { after: () => skillKeeper.notify() });
 const pmSkillsDir = defaultSkillsDir();
@@ -164,7 +173,7 @@ function versionNo(s: string): number {
   return n;
 }
 
-let briefRunning = false;
+const digestRunning = new Set<string>();
 
 /** 把信息源校验错误转成 HTTP 错误 */
 function sourceInput(body: Record<string, unknown>): SourceInput {
@@ -174,16 +183,6 @@ function sourceInput(body: Record<string, unknown>): SourceInput {
     if (e instanceof SourceInputError) throw new HttpError(e.status, e.message);
     throw e;
   }
-}
-
-async function createBrief(focusOn: boolean) {
-  const focus = focusOn ? getInterests(db, activeTopics()).topics : [];
-  if (focusOn && !focus.length) throw new HttpError(400, '还没有设置「我的关注」');
-  const ctx = safeContext('brief');
-  const b = await generateBrief(db, radar.llm, radar.topics, 24, focus, ctx.text, activeLens());
-  safeTouch(ctx.memoryIds);
-  record({ kind: 'brief_generate', refType: 'brief', refId: b.id, summary: `生成简报${focus.length ? `（聚焦：${topicLabels(focus).join('、')}）` : ''}`, payload: { focus } });
-  return b;
 }
 
 /** 操作成功后记录交互事件；传函数时在 try 内构造。失败只记日志，不影响原操作的响应 */
@@ -197,7 +196,7 @@ function record(input: EventInput | (() => EventInput | null)): void {
 }
 
 /** 上下文计算出错时按无上下文继续 */
-function safeContext(purpose: 'analyze' | 'brief'): { text: string; memoryIds: number[] } {
+function safeContext(purpose: 'analyze' | 'digest'): { text: string; memoryIds: number[] } {
   try {
     return userContext(db, purpose);
   } catch (err) {
@@ -206,21 +205,12 @@ function safeContext(purpose: 'analyze' | 'brief'): { text: string; memoryIds: n
   }
 }
 
-/** 模型调用成功后再给用到的记忆计数；失败只记日志 */
-function safeTouch(ids: number[]): void {
-  try {
-    touchMemories(db, ids);
-  } catch (err) {
-    console.error('[memory] 更新记忆使用次数失败', err);
-  }
-}
-
 function topicLabels(ids: string[]): string[] {
   const label = Object.fromEntries(radar.topics.map((t) => [t.id, t.label]));
   return ids.map((t) => label[t] ?? t);
 }
 
-/** 当前身份可选的主题与主题口径；主题栏、「我的关注」、简报和分析都按它来 */
+/** 当前身份可选的主题与主题口径；主题栏、「我的关注」、主题小结和分析都按它来 */
 function activeTopics(): Topic[] {
   return topicsOfProfile(radar.topics, getActiveProfile(db));
 }
@@ -275,7 +265,20 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       llm: { enabled: radar.llm.enabled, model: cfg.llm.model },
       reach: { enabled: radar.reach.enabled },
       intervalMin: cfg.fetchIntervalMin,
+      user: getUserPrefs(db),
     });
+  }
+
+  // 「我的」页面里的用户个人信息（阅读语言、所在城市等），和记忆分开存
+  if (p === '/api/user' && method === 'GET') return sendJson(res, 200, { user: getUserPrefs(db) });
+  if (p === '/api/user' && method === 'PUT') {
+    const body = await readJson(req, 4096);
+    try {
+      return sendJson(res, 200, { user: setUserPrefs(db, body) });
+    } catch (e) {
+      if (e instanceof UserPrefsError) throw new HttpError(400, e.message);
+      throw e;
+    }
   }
 
   if (p === '/api/status' && method === 'GET') {
@@ -333,6 +336,18 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
     if (item) record({ kind: 'item_analyze', refType: 'item', refId: id, summary: `手动分析：${itemTitle(item)}`, payload: { topics: item.topics } });
     return sendJson(res, 200, { item });
   }
+  if (p === '/api/items/translate-titles' && method === 'POST') {
+    const body = await readJson(req, 4096);
+    if (!radar.llm.enabled) throw new HttpError(400, '未配置 DEEPSEEK_API_KEY，无法翻译');
+    const ids = Array.isArray(body.ids) ? body.ids.filter((x): x is number => Number.isSafeInteger(x) && x > 0).slice(0, 20) : [];
+    const rows = untranslatedTitles(db, ids.length, ids);
+    if (!rows.length) return sendJson(res, 200, { titles: [] });
+    await translateTitles(db, radar.llm, rows, (s) => console.log(s));
+    const titles = rows
+      .map((r) => ({ id: r.id, title_zh: (db.prepare('SELECT title_zh FROM items WHERE id = ?').get(r.id) as { title_zh: string | null } | undefined)?.title_zh ?? null }))
+      .filter((x) => x.title_zh);
+    return sendJson(res, 200, { titles });
+  }
   m = p.match(/^\/api\/items\/(\d+)\/translate$/);
   if (m && method === 'POST') {
     const id = idFrom(m);
@@ -372,15 +387,42 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
     return sendJson(res, 202, { message: '已开始' });
   }
 
-  if (p === '/api/brief' && method === 'GET') return sendJson(res, 200, { brief: latestBrief(db) });
-  if (p === '/api/brief' && method === 'POST') {
-    if (briefRunning) throw new HttpError(409, '简报正在生成');
-    briefRunning = true;
+  if (p === '/api/digest' && method === 'GET') {
+    const topic = url.searchParams.get('topic') ?? '';
+    if (topic !== FOCUS_DIGEST && !activeTopics().some((t) => t.id === topic)) throw new HttpError(404, '主题不存在');
+    return sendJson(res, 200, { digest: getDigest(db, getActiveProfile(db), topic) });
+  }
+  if (p === '/api/digest' && method === 'POST') {
+    const body = await readJson(req, 1024);
+    const profile = getActiveProfile(db);
+    const focusOn = body.topic === FOCUS_DIGEST;
+    const topic = activeTopics().find((t) => t.id === body.topic);
+    if (!topic && !focusOn) throw new HttpError(404, '主题不存在');
+    const key = focusOn ? FOCUS_DIGEST : topic!.id;
+    if (digestRunning.has(key)) throw new HttpError(409, focusOn ? '「我的关注」小结正在生成' : '这个主题的小结正在生成');
+    digestRunning.add(key);
     try {
-      const body = await readJson(req, 1024);
-      return sendJson(res, 200, { brief: await createBrief(!!body.focus) });
+      if (focusOn) {
+        const focus = getInterests(db, activeTopics()).topics;
+        if (!focus.length) throw new HttpError(400, '还没有设置「我的关注」');
+        const ctx = safeContext('digest');
+        const digest = await generateFocusDigest(db, radar.llm, activeLens(), profile, focus, ctx.text);
+        // 用到的记忆记一次命中，方便下次排序；失败不影响返回
+        if (ctx.memoryIds.length) {
+          try {
+            touchMemories(db, ctx.memoryIds);
+          } catch (err) {
+            console.error('[memory] 更新记忆命中失败', err);
+          }
+        }
+        return sendJson(res, 200, { digest });
+      }
+      return sendJson(res, 200, { digest: await generateDigest(db, radar.llm, topic!, activeLens(), profile) });
+    } catch (e) {
+      if (e instanceof DigestError) throw new HttpError(400, e.message);
+      throw e;
     } finally {
-      briefRunning = false;
+      digestRunning.delete(key);
     }
   }
 
@@ -399,19 +441,8 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       return sendJson(res, 200, { ...r, sources: Number(sources) });
     }
     if (radar.state.running) throw new HttpError(409, '已有任务在运行，请稍后再试');
-    // 后台执行：清理该时段 → 重新采集（忽略缓存）→ 分析 → 事件归并 → 更新简报
-    void (async () => {
-      await radar.runCycle({ regenerate: parsed.range });
-      if (!radar.llm.enabled || briefRunning) return;
-      briefRunning = true;
-      try {
-        await createBrief(getInterests(db, activeTopics()).topics.length > 0);
-      } catch (e) {
-        console.log(`[radar] 重新生成简报失败：${e instanceof Error ? e.message : e}`);
-      } finally {
-        briefRunning = false;
-      }
-    })();
+    // 后台执行：清理该时段 → 重新采集（忽略缓存）→ 分析 → 事件归并 → 重做各主题小结
+    void radar.runCycle({ regenerate: parsed.range });
     return sendJson(res, 202, { message: '已开始重新生成，请稍候' });
   }
 
@@ -421,6 +452,8 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
     const before = getInterests(db, activeTopics());
     const after = setInterests(db, activeTopics(), body, radar.topics);
     if (JSON.stringify(before) !== JSON.stringify(after)) {
+      // 关注方向变了，旧的「我的关注」小结不再对路，删掉让下一轮或手动生成重做
+      db.prepare('DELETE FROM topic_digests WHERE profile = ? AND topic = ?').run(getActiveProfile(db), FOCUS_DIGEST);
       const scope = after.topics.length ? topicLabels(after.topics).join('、') : '（无）';
       const level = after.minImportance ? `重要度 ≥${after.minImportance}` : '重要度不限';
       record({ kind: 'interests_update', refType: 'prefs', summary: `关注改为：${scope}；${level}`, payload: { before, after } });
@@ -678,7 +711,7 @@ const server = http.createServer(async (req, res) => {
     res.end(req.method === 'HEAD' ? undefined : s.body);
   } catch (e) {
     const status = e instanceof HttpError ? e.status : 500;
-    const msg = e instanceof HttpError ? e.message : e instanceof Error && /模型|DEEPSEEK|条目|简报/.test(e.message) ? e.message : '服务器内部错误';
+    const msg = e instanceof HttpError ? e.message : e instanceof Error && /模型|DEEPSEEK|条目/.test(e.message) ? e.message : '服务器内部错误';
     if (status === 500) console.error('[http]', e);
     if (res.headersSent) {
       res.end();

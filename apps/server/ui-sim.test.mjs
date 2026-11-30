@@ -48,7 +48,14 @@ class El {
   addEventListener(t, fn) { (this.listeners[t] ??= []).push(fn); }
   append(...xs) { for (const x of xs) { const c = typeof x === 'string' ? { textContent: x } : x; if (c instanceof El) c.parentNode = this; this.children.push(c); } }
   replaceChildren(...xs) { for (const c of this.children) if (c instanceof El) c.parentNode = null; this.children = []; this._text = ''; this.append(...xs); }
-  replaceWith() {}
+  replaceWith(...nodes) {
+    const p = this.parentNode;
+    if (!p) return;
+    const i = p.children.indexOf(this);
+    if (i < 0) return;
+    for (const n of nodes) if (n instanceof El) n.parentNode = p;
+    p.children.splice(i, 1, ...nodes);
+  }
   remove() { if (this.parentNode) { const i = this.parentNode.children.indexOf(this); if (i >= 0) this.parentNode.children.splice(i, 1); this.parentNode = null; } }
   insertBefore(node, ref) { if (node instanceof El) node.parentNode = this; const i = ref ? this.children.indexOf(ref) : -1; if (i >= 0) this.children.splice(i, 0, node); else this.children.push(node); }
   focus() {}
@@ -83,7 +90,7 @@ const PRESETS = [
   { id: 'redteam', label: '战略红队：x', short: '战略红队', skills: ['strategy-red-team', 'pre-mortem'] },
 ];
 const routes = {
-  'GET /api/meta': { topics: [{ id: 'llm', label: '大模型' }, { id: 'hardware', label: 'AI 硬件' }], groups: { lab: '官方' }, llm: { enabled: true }, reach: { enabled: true }, intervalMin: 60 },
+  'GET /api/meta': { topics: [{ id: 'llm', label: '大模型' }, { id: 'hardware', label: 'AI 硬件' }], groups: { lab: '官方' }, llm: { enabled: true }, reach: { enabled: true }, intervalMin: 60, user: { name: '老王', lang: 'zh', city: '深圳', timezone: 'Asia/Shanghai' } },
   'GET /api/prefs/interests': { interests: { topics: [], minImportance: 3 } },
   'PUT /api/prefs/interests': { interests: { topics: ['hardware'], minImportance: 4 } },
   'GET /api/pm/meta': { enabled: true, skillsFound: 65, llm: true, maxSelected: 6, maxAdd: 3, maxReviewSkills: 12, presets: PRESETS, skills: [
@@ -699,6 +706,45 @@ await alsoToggle()[0].fire('click');
 assert.equal(find($('list'), cls('also-list')).length, 0, '再点收起');
 console.log('✓ 同一事件的其他来源折叠展示');
 
+// 7.1d 统一中文：列表不单列英文原标题，未译的标题自动补译；详情默认中文、原文折叠
+routes['GET /api/items'] = () => ({
+  items: [
+    { ...ITEM(1, null, null), title: 'Fixed English title', title_zh: null, lang: 'en', analyzed: false, summary_zh: null },
+    ITEM(2, null, null),
+  ],
+});
+routes['POST /api/items/translate-titles'] = () => ({ titles: [{ id: 1, title_zh: '译好的中文标题' }] });
+routes['GET /api/items/1'] = {
+  item: { ...ITEM(1, null, null), title: 'Fixed English title', title_zh: '译好的中文标题', lang: 'en', content: 'English body text', translation_zh: null, has_translation: false },
+};
+routes['POST /api/items/1/translate'] = { translation: '中文正文' };
+await ctx.loadItems();
+await tick();
+await tick();
+assert.deepEqual(calls.filter((c) => c.url === '/api/items/translate-titles').at(-1).body, { ids: [1] }, '英文条目按批补译标题');
+const listTitles = () => find($('list'), cls('title')).map((el) => el.textContent);
+assert.ok(listTitles().includes('译好的中文标题'), '补译后就地替换成中文');
+assert.equal(find($('list'), (el) => cls('orig')(el)).length, 0, '列表不再单列英文原标题');
+await find($('list'), cls('title'))[0].fire('click');
+await tick();
+await tick();
+await tick();
+const detail = find($('list'), (el) => cls('detail')(el))[0];
+assert.match(detail.textContent, /中文翻译[\s\S]*中文正文/, '英文条目打开时自动翻译成中文');
+assert.ok(find(detail, (el) => el.tagName === 'SUMMARY' && /原文（英文）/.test(el.textContent)).length, '原文折叠在下面');
+console.log('✓ 统一中文：标题补译、详情默认中文');
+
+// 7.1e 布局随页面宽度自适应：主内容不再固定 880px，宽屏情报两栏
+{
+  const cssText = fs.readFileSync(`${PUB}/style.css`, 'utf8');
+  assert.match(cssText, /\.wrap \{[^}]*max-width:\s*1680px/, '主内容最大宽度改为 1680px');
+  assert.doesNotMatch(cssText, /\.wrap \{[^}]*max-width:\s*880px/, '不再固定 880px');
+  assert.match(cssText, /--page-w:\s*min\(1680px/, '宽版布局与顶栏共用同一套宽度');
+  assert.doesNotMatch(cssText, /#view-pm, #view-kb, #view-growth \{/, '各视图不再单独撑宽，交给统一的 .wrap');
+  assert.match(cssText, /@media \(min-width: 1280px\)[\s\S]{0,200}#view-feed \.list/, '宽屏时情报条目分两栏');
+  console.log('✓ 布局自适应：统一宽度、宽屏两栏');
+}
+
 // 7.1c 清理情报：全部 / 日期区间，先预览再确认，保留收藏的
 routes['GET /api/items'] = () => ({ items: [ITEM(1, null, null)] });
 routes['GET /api/status'] = { state: { running: false }, stats: { today: 5, pending: 0 } };
@@ -785,7 +831,7 @@ assert.equal(rc[0].body.dryRun, true);
 assert.equal(rc[0].body.from, new Date(todayD.getFullYear(), todayD.getMonth(), todayD.getDate()).getTime(), '范围是本地今天 0 点');
 assert.equal(rc[0].body.to, new Date(todayD.getFullYear(), todayD.getMonth(), todayD.getDate(), 23, 59, 59, 999).getTime());
 assert.deepEqual(rc[1].body, { from: rc[0].body.from, to: rc[0].body.to });
-assert.match(confirms[nConfR], /删除今天发布的 4 条.*1 条已收藏的保留.*全部 30 个信息源.*忽略缓存.*更新今日简报.*无法恢复/s);
+assert.match(confirms[nConfR], /删除今天发布的 4 条.*1 条已收藏的保留.*全部 30 个信息源.*忽略缓存.*重新生成各主题的小结与趋势.*无法恢复/s);
 // 取消：只有预览
 ctx.confirm = (m) => (confirms.push(m), false);
 const nr1 = regenCalls().length;
@@ -858,11 +904,30 @@ for (const k of ['PUT /api/memory/profile', 'DELETE /api/memory/items/1', 'POST 
 routes['POST /api/memory/items'] = { __status: 201, data: { id: 3 } };
 routes['POST /api/memory/consolidate'] = { __status: 202, data: { started: true } };
 const memTab = tabs.find((t) => t.dataset.view === 'memory');
-assert.ok(memTab, '应有「我的记忆」标签');
+assert.ok(memTab, '应有「我的」标签');
+assert.match(html, /data-view="memory"[^>]*>我的</, '「我的记忆」改名为「我的」');
+assert.ok(!/我的记忆/.test(html), '菜单里不再出现「我的记忆」');
 await memTab.fire('click');
 await tick();
 assert.equal($('view-memory').hidden, false);
 assert.equal($('view-feed').hidden, true);
+// 个人信息：称呼、阅读语言、所在城市、时区，保存后立即生效
+routes['PUT /api/user'] = (b) => ({ user: { ...b } });
+assert.match($('user-panel').textContent, /个人信息/);
+assert.match($('user-panel').textContent, /阅读语言/);
+assert.match($('user-panel').textContent, /所在城市/);
+const userInputs = () => find($('user-panel'), (el) => el.tagName === 'INPUT');
+assert.deepEqual(userInputs().map((i) => i.attrs.value), ['老王', '深圳', 'Asia/Shanghai']);
+const langSel = find($('user-panel'), (el) => el.tagName === 'SELECT')[0];
+assert.equal(langSel.value, 'zh');
+assert.deepEqual(find(langSel, (el) => el.tagName === 'OPTION').map((o) => o.textContent), ['中文', 'English']);
+userInputs()[0].value = '小明';
+userInputs()[1].value = '杭州';
+userInputs()[2].value = 'Asia/Shanghai';
+await byText($('user-panel'), 'BUTTON', '保存')[0].fire('click');
+await tick();
+assert.deepEqual(calls.filter((c) => c.method === 'PUT' && c.url === '/api/user').at(-1).body, { name: '小明', lang: 'zh', city: '杭州', timezone: 'Asia/Shanghai' });
+assert.match($('toast').textContent, /已保存/);
 assert.match($('mem-pending').textContent, /还有 3 条交互待整理/);
 assert.match($('mem-profile').textContent, /独立开发者/);
 const groups = () => find($('mem-items'), cls('mem-group'));
@@ -2129,8 +2194,21 @@ await addBtn().fire('click');
 assert.ok(addChip('swot-analysis').className.includes('via'), '追加成功后标为已使用');
 console.log('✓ 历史评审追加框架：选择、发送、重试、标签同步');
 
-// 情报：动态 / 简报 / 信息源合并为一个顶部菜单，内部用子标签切换
-routes['GET /api/brief'] = { brief: null };
+// 情报：动态 / 信息源合并为一个顶部菜单，内部用子标签切换；小结与趋势直接放在动态的主题下，不再有单独的简报页
+const DIGEST = (content) => ({ digest: { profile: 'tech', topic: 'llm', content, item_ids: [1], items: [{ n: 1, url: 'https://a.com/1', title: 'T1', source: 'S' }], days: 7, created_at: now } });
+const FOCUS_DIGEST = {
+  digest: {
+    profile: 'tech',
+    topic: 'focus',
+    content: '## 近期更新\n- 新模型发布 [1]\n\n## 与你的关系\n- 和你的合同审查工具直接相关\n\n## 建议\n- 试试新的结构化输出',
+    item_ids: [1],
+    items: [{ n: 1, url: 'https://a.com/1', title: 'T1', source: 'S' }],
+    days: 7,
+    created_at: now,
+  },
+};
+routes['GET /api/digest'] = (b, o) => (o.url.includes('topic=focus') ? FOCUS_DIGEST : o.url.includes('topic=llm') ? DIGEST('## 本期小结\n- 模型发布密集 [1]\n\n## 趋势\n- 竞争转向价格') : { digest: null });
+routes['POST /api/digest'] = (b) => (b.topic === 'focus' ? FOCUS_DIGEST : DIGEST('## 本期小结\n- 手动生成的内容'));
 routes['GET /api/sources'] = { sources: [] };
 await new Promise((r) => setTimeout(r, 260)); // 等键盘排序后的点击屏蔽结束
 assert.equal(tabs.length, 6, '顶部 6 个菜单');
@@ -2143,16 +2221,9 @@ assert.match(css, /\.pm-tabs\[hidden\][^{]*\{\s*display:\s*none/, '.pm-tabs 设�
 await tabs.find((t) => t.dataset.view === 'intel').fire('click');
 await tick();
 assert.equal($('intel-tabs').hidden, false);
-assert.deepEqual($('intel-tabs').children.map((b) => b.textContent), ['动态', '简报', '信息源']);
+assert.deepEqual($('intel-tabs').children.map((b) => b.textContent), ['动态', '信息源']);
 assert.ok(tabs.find((t) => t.dataset.view === 'intel').className.includes('on'), '情报菜单高亮');
-await intelSub('简报').fire('click');
-await tick();
-assert.equal($('view-brief').hidden, false);
-assert.equal($('view-feed').hidden, true);
-assert.ok(intelSub('简报').className.includes('on'));
-assert.equal(intelSub('简报').attrs['aria-selected'], 'true');
-assert.equal($('q').hidden, true, '搜索框只在动态下显示');
-assert.ok(calls.some((c) => c.url === '/api/brief'), '切到简报时加载简报');
+assert.equal($('view-brief'), undefined, '不再有单独的简报页');
 await intelSub('信息源').fire('click');
 await tick();
 assert.equal($('view-sources').hidden, false);
@@ -2165,7 +2236,56 @@ assert.equal($('view-sources').hidden, false, '回到情报时停在上次的子
 await goIntel('动态');
 assert.equal($('view-feed').hidden, false);
 assert.equal($('q').hidden, false);
-console.log('✓ 情报菜单：动态 / 简报 / 信息源子标签切换');
+console.log('✓ 情报菜单：动态 / 信息源子标签切换');
+
+// 动态：选中主题就在该主题下显示小结与趋势，不用再切到单独的简报页
+const topicChip = (t) => $('topics').children.find((c) => c.textContent === t);
+// 「我的关注」是一张个人化小结：近期更新、与你的关系、建议
+await topicChip('★ 我的关注').fire('click');
+await tick();
+assert.equal($('digests').children.length, 1, '我的关注下只有一张小结卡片');
+assert.equal($('digests').children[0].attrs['aria-label'], '我的关注 更新、关联与建议');
+assert.match($('digests').textContent, /▾ 我的关注 · 更新、关联与建议/);
+assert.ok(calls.some((c) => c.url === '/api/digest?topic=focus'), '取我的关注小结');
+assert.match($('digests').textContent, /近期更新/);
+assert.match($('digests').textContent, /和你的合同审查工具直接相关/);
+assert.match($('digests').textContent, /建议/);
+await walk($('digests').children[0]).find((el) => el.tagName === 'BUTTON' && el.textContent === '更新').fire('click');
+await tick();
+assert.deepEqual(calls.filter((c) => c.method === 'POST' && c.url === '/api/digest').at(-1).body, { topic: 'focus' });
+console.log('✓ 我的关注：更新、与你的关系、建议');
+await topicChip('全部').fire('click');
+await tick();
+assert.equal($('digests').children.length, 0, '「全部」下不显示小结');
+await topicChip('大模型').fire('click');
+await tick();
+const dCards = () => $('digests').children;
+const dBtn = (t) => walk(dCards()[0]).find((el) => el.tagName === 'BUTTON' && el.textContent === t);
+assert.equal(dCards().length, 1, '选中的主题显示一张小结卡片');
+assert.equal(dCards()[0].attrs['aria-label'], '大模型 小结与趋势');
+assert.match(dCards()[0].textContent, /▾ 大模型 · 小结与趋势/);
+assert.match(dCards()[0].textContent, /本期小结/);
+assert.match(dCards()[0].textContent, /竞争转向价格/, '趋势分析也在主题下');
+assert.match(dCards()[0].textContent, /基于近 7 天 1 条/);
+assert.ok(calls.some((c) => c.url === '/api/digest?topic=llm'), '展开时取该主题的小结');
+const dRefs = () => walk(dCards()[0]).filter(cls('refs'));
+assert.equal(dRefs().length, 1);
+assert.ok(dRefs()[0].hidden, '来源默认折叠');
+await dBtn('查看来源（1）').fire('click');
+assert.ok(!dRefs()[0].hidden, '点「查看来源」展开');
+await dBtn('收起来源（1）').fire('click');
+assert.ok(dRefs()[0].hidden);
+const posts = () => calls.filter((c) => c.method === 'POST' && c.url === '/api/digest');
+const nPosts = posts().length;
+await dBtn('更新').fire('click');
+await tick();
+assert.equal(posts().length, nPosts + 1);
+assert.deepEqual(posts().at(-1).body, { topic: 'llm' });
+assert.match(dCards()[0].textContent, /手动生成的内容/, '更新后换成新内容');
+await topicChip('全部').fire('click');
+await tick();
+assert.equal($('digests').children.length, 0, '切回「全部」隐藏小结');
+console.log('✓ 主题内小结与趋势：自动取数、来源折叠、手动更新');
 
 // 信息源：职业身份切换、搜索、编辑自定义源
 {
@@ -2176,15 +2296,37 @@ console.log('✓ 情报菜单：动态 / 简报 / 信息源子标签切换');
     { id: 'finance', name: '金融从业者', who: '银行、证券、基金', focus: ['货币政策', '市场行情'], why: '央行与监管公告是政策一手来源', count: 15, topicCount: 5 },
   ];
   let active = 'tech';
-  routes['GET /api/profiles'] = () => ({ profiles: P, active });
+  // 通用大类：政策 / 楼市 / 财经股票，与身份无关，单独成组
+  const general = {
+    name: '通用',
+    why: '政策、楼市、财经股票独立于职业身份，切换身份不会重置这里的启用状态',
+    count: 4,
+    categories: [
+      { label: '政策', topics: ['gen-cn-policy', 'gen-us-policy'], sourceIds: ['g-policy', 'g-us'] },
+      { label: '楼市', topics: ['gen-property'], sourceIds: ['g-property'] },
+      { label: '财经股票', topics: ['gen-stock'], sourceIds: ['g-stock'] },
+    ],
+    others: [],
+  };
+  routes['GET /api/profiles'] = () => ({ profiles: P, active, general });
   routes['POST /api/profiles/activate'] = (b) => {
     const p = P.find((x) => x.id === b.id);
     if (!p) throw new Error('职业档案不存在');
     active = p.id;
-    return { id: p.id, name: p.name, enabled: p.count, disabled: 40 };
+    return { id: p.id, name: p.name, enabled: p.count, disabled: 40, kept: 4 };
   };
   const S = (id, name, o = {}) => ({ id, name, url: `https://${id}.example/feed`, kind: 'feed', grp: 'blog', lang: 'en', filter: 0, enabled: 1, custom: 0, last_fetch_at: null, last_ok_at: null, last_error: null, item_count: 0, ...o });
-  const list = [S('a', 'Alpha Blog'), S('b', 'Beta News', { grp: 'media' }), S('c', '我的源', { grp: 'custom', custom: 1, lang: 'zh' }), S('d', 'Delta Other', { enabled: 0, in_profile: false }), S('e', 'Echo Manual', { enabled: 1, in_profile: false })];
+  const list = [
+    S('a', 'Alpha Blog'),
+    S('b', 'Beta News', { grp: 'media' }),
+    S('c', '我的源', { grp: 'custom', custom: 1, lang: 'zh' }),
+    S('d', 'Delta Other', { enabled: 0, in_profile: false }),
+    S('e', 'Echo Manual', { enabled: 1, in_profile: false }),
+    S('g-policy', '政策源', { grp: 'media', lang: 'zh', general: 1 }),
+    S('g-us', '美国政策源', { grp: 'reg', general: 1 }),
+    S('g-property', '楼市源', { grp: 'media', general: 1 }),
+    S('g-stock', '财经源', { grp: 'media', general: 1, enabled: 0 }),
+  ];
   routes['GET /api/sources'] = () => ({ sources: list });
   const n = (u) => calls.filter((c) => c.url === u).length;
   const btns = (root) => walk(root).filter((e) => e.tagName === 'BUTTON');
@@ -2199,10 +2341,22 @@ console.log('✓ 情报菜单：动态 / 简报 / 信息源子标签切换');
   assert.match($('profile-bar').textContent, /关注点：大模型与 Agent、工程效率/);
   assert.match($('profile-bar').textContent, /为什么是这些源：官方博客和版本发布是第一手信息/);
   // 默认只显示当前身份的源（含自定义源与手动启用的其它源）；其它身份的折叠，可展开 / 收起
-  assert.equal(names().length, 4);
+  assert.equal(names().length, 8, '身份的 4 个 + 通用的 4 个');
   assert.ok(!names().includes('Delta Other'), '其它身份且未启用的源默认不显示');
   assert.ok(names().includes('Echo Manual') && names().includes('我的源'), '手动启用的与自定义源保留');
   assert.match($('sources').textContent, /「技术从业者」的 4 个信息源，已启用 4 个/);
+  // 通用大类：单独成块，按 政策 / 楼市 / 财经股票 分组，不计入身份的源数量
+  assert.match($('sources').textContent, /通用 · 所有身份共用/);
+  assert.match($('sources').textContent, /政策、楼市、财经股票独立于职业身份/);
+  assert.match($('sources').textContent, /通用共 4 个信息源，已启用 3 个/);
+  const subTitles = () => find($('sources'), (e) => e.className === 'grp-title sub').map((e) => e.textContent);
+  assert.deepEqual(subTitles(), ['政策', '楼市', '财经股票']);
+  assert.ok(names().indexOf('政策源') > names().indexOf('我的源'), '通用块排在身份的信息源之后');
+  assert.ok(names().includes('楼市源') && names().includes('财经源'));
+  const stockRow = find($('sources'), (e) => e.className === 'src').find((e) => e.textContent.includes('财经源'));
+  await find(stockRow, (e) => e.tagName === 'INPUT')[0].fire('change', { target: { checked: true } });
+  await tick();
+  assert.equal(calls.filter((c) => c.url === '/api/sources/g-stock/toggle').at(-1).body.enabled, true, '通用源可以单独启用');
   const toggleOthers = () => btns($('sources')).find((b) => /其它身份的信息源/.test(b.textContent));
   assert.equal(toggleOthers().textContent, '显示其它身份的信息源（1）');
   await toggleOthers().fire('click');
@@ -2226,9 +2380,9 @@ console.log('✓ 情报菜单：动态 / 简报 / 信息源子标签切换');
   const c0 = confirms.length;
   await chips()[1].fire('click');
   await tick();
-  assert.match(confirms[c0], /切换为「产品 \/ 设计」.*19 个内置信息源.*重置.*自己添加的源不受影响/s);
+  assert.match(confirms[c0], /切换为「产品 \/ 设计」.*19 个内置信息源.*重置.*通用信息源和自己添加的源不受影响/s);
   assert.deepEqual(calls.filter((c) => c.url === '/api/profiles/activate').at(-1).body, { id: 'product' });
-  assert.match($('toast').textContent, /已切换为「产品 \/ 设计」，启用 19 个信息源/);
+  assert.match($('toast').textContent, /已切换为「产品 \/ 设计」，启用 19 个信息源，保留 4 个通用信息源/);
   assert.ok(chips()[1].className.includes('on') && !chips()[0].className.includes('on'));
   assert.ok(n('/api/sources') > s0, '切换后重新加载信息源');
 
@@ -2237,7 +2391,7 @@ console.log('✓ 情报菜单：动态 / 简报 / 信息源子标签切换');
   q.value = 'beta';
   await q.fire('input');
   assert.deepEqual(names(), ['Beta News']);
-  assert.match($('sources').textContent, /在全部 5 个信息源中匹配 1 个/, '搜索在全部信息源里找');
+  assert.match($('sources').textContent, /在全部 9 个信息源中匹配 1 个/, '搜索在全部信息源里找');
   q.value = 'a.example';
   await q.fire('input');
   assert.deepEqual(names(), ['Alpha Blog']);
@@ -2247,7 +2401,7 @@ console.log('✓ 情报菜单：动态 / 简报 / 信息源子标签切换');
   assert.match($('sources').textContent, /没有匹配的信息源/);
   q.value = '';
   await q.fire('input');
-  assert.deepEqual(names(), ['Alpha Blog', 'Echo Manual', 'Beta News', '我的源']);
+  assert.deepEqual(names(), ['Alpha Blog', 'Echo Manual', 'Beta News', '我的源', '政策源', '美国政策源', '楼市源', '财经源']);
   q.value = 'delta';
   await q.fire('input');
   assert.deepEqual(names(), ['Delta Other'], '搜索能找到其它身份的源');

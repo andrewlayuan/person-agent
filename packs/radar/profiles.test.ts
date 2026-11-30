@@ -6,7 +6,8 @@ import { test } from 'node:test';
 import { openDb } from '../../packages/core/db.ts';
 import type { DB } from '../../packages/core/db.ts';
 import { loadSourceDefs, syncSources } from './collect.ts';
-import { isLegacyProfileId } from './profile-id.ts';
+import { filterTopicIds } from './collect.ts';
+import { inProfile, isGeneral, isLegacyProfileId, shareProfile } from './profile-id.ts';
 import {
   DEFAULT_PROFILE,
   ProfileError,
@@ -14,6 +15,7 @@ import {
   applyProfile,
   getActiveProfile,
   lensFor,
+  listGeneral,
   listProfiles,
   loadProfiles,
   migrateLegacyProfile,
@@ -29,9 +31,10 @@ function tmpDb(): { db: DB; done: () => void } {
   return { db, done: () => (db.close(), fs.rmSync(dir, { recursive: true, force: true })) };
 }
 const enabledIds = (db: DB) => new Set((db.prepare('SELECT id FROM sources WHERE enabled = 1').all() as { id: string }[]).map((r) => r.id));
-const idsOf = (profile: string) => new Set(loadSourceDefs().filter((d) => profilesOf(d).includes(profile)).map((d) => d.id));
+const idsOf = (profile: string) => new Set(loadSourceDefs().filter((d) => inProfile(d, profile)).map((d) => d.id));
 const same = (a: Set<string>, b: Set<string>) => a.size === b.size && [...a].every((x) => b.has(x));
 const topics = loadTopics();
+const GENERAL = ['gen-cn-policy', 'gen-us-policy', 'gen-property', 'gen-stock'];
 
 test('档案数据：7 个身份，id 唯一；每个身份都有适用人群、关注点、选择理由和分析口径', () => {
   const ps = loadProfiles();
@@ -43,7 +46,7 @@ test('档案数据：7 个身份，id 唯一；每个身份都有适用人群、
     assert.ok(p.name && p.who, `${p.id} 缺少名称或适用人群`);
     assert.ok(p.focus.length >= 2, `${p.id} 的关注点太少`);
     assert.ok(p.why.length >= 20, `${p.id} 没有说明为什么选这些源`);
-    assert.ok(p.role && p.brief && p.importance && p.angle && p.sections, `${p.id} 缺少分析口径`);
+    assert.ok(p.role && p.importance && p.angle, `${p.id} 缺少分析口径`);
   }
 });
 
@@ -51,8 +54,8 @@ test('档案数据：每个身份都有信息源和主题；源/主题引用的�
   const ps = loadProfiles();
   const defs = loadSourceDefs();
   const known = new Set(ps.map((p) => p.id));
-  for (const d of defs) for (const id of profilesOf(d)) assert.ok(known.has(id), `${d.id} 引用了不存在的档案 ${id}`);
-  for (const t of topics) for (const id of profilesOf(t)) assert.ok(known.has(id), `主题 ${t.id} 引用了不存在的档案 ${id}`);
+  for (const d of defs) for (const id of profilesOf(d)) assert.ok(id === '*' || known.has(id), `${d.id} 引用了不存在的档案 ${id}`);
+  for (const t of topics) for (const id of profilesOf(t)) assert.ok(id === '*' || known.has(id), `主题 ${t.id} 引用了不存在的档案 ${id}`);
   for (const p of ps) {
     assert.ok(idsOf(p.id).size >= 8, `${p.id} 的信息源太少`);
     assert.ok(topicsOfProfile(topics, p.id).length >= 4, `${p.id} 的主题太少`);
@@ -102,11 +105,13 @@ test('当前身份不是默认身份时：新出现的内置源只有属于当�
 test('切换身份：启用该身份的内置源、停用其它内置源，保存当前身份；共享的源在两个身份里都启用', () => {
   const { db, done } = tmpDb();
   syncSources(db);
+  const own = loadSourceDefs().filter((d) => !isGeneral(d));
   const r = applyProfile(db, 'product');
   assert.equal(r.id, 'product');
   assert.equal(r.name, '产品 / 设计');
-  assert.equal(r.enabled, idsOf('product').size);
-  assert.equal(r.enabled + r.disabled, loadSourceDefs().length);
+  assert.equal(r.enabled, own.filter((d) => inProfile(d, 'product')).length);
+  assert.equal(r.enabled + r.disabled, own.length, '只统计身份自己的内置源，通用源不算在内');
+  assert.equal(r.kept, loadSourceDefs().filter(isGeneral).length, '通用源原样保留');
   assert.ok(same(enabledIds(db), idsOf('product')));
   assert.equal(getActiveProfile(db), 'product');
   assert.equal(listProfiles(db).active, 'product');
@@ -171,9 +176,10 @@ test('旧身份迁移：ai / dev → tech，investor → founder；迁移后重�
     const { db, done } = tmpDb();
     syncSources(db);
     db.prepare("INSERT INTO prefs(key, value, updated_at) VALUES ('source_profile', ?, 1) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(from);
-    // 迁移前是一份与目标身份不一致的启用状态
-    db.prepare("UPDATE sources SET enabled = 0 WHERE custom = 0").run();
-    db.prepare("UPDATE sources SET enabled = 1 WHERE id = 'nature'").run();
+    // 迁移前是一份与目标身份不一致的启用状态（通用源不属于身份，保持启用）
+    const off = db.prepare('UPDATE sources SET enabled = 0 WHERE custom = 0 AND id = ?');
+    for (const d of loadSourceDefs().filter((x) => !isGeneral(x))) off.run(d.id);
+    db.prepare('UPDATE sources SET enabled = 1 WHERE id = ?').run('nature');
     assert.equal(migrateLegacyProfile(db), to);
     assert.equal(getActiveProfile(db), to);
     assert.ok(same(enabledIds(db), idsOf(to)), `${from} 迁移后应启用 ${to} 的信息源`);
@@ -193,11 +199,9 @@ test('当前身份的主题与分析口径：topicsOfProfile / lensFor / activeP
     applyProfile(db, p.id);
     const lens = lensFor(db, topics);
     assert.equal(lens.role, p.role);
-    assert.equal(lens.brief, p.brief);
-    assert.equal(lens.sections, p.sections);
     const mine = topicsOfProfile(topics, p.id);
     assert.ok(mine.length >= 4);
-    assert.ok(mine.every((t) => profilesOf(t).includes(p.id)));
+    assert.ok(mine.every((t) => inProfile(t, p.id)));
     assert.deepEqual(
       lens.topics.map((t) => t.id),
       mine.map((t) => t.id),
@@ -206,10 +210,10 @@ test('当前身份的主题与分析口径：topicsOfProfile / lensFor / activeP
   applyProfile(db, 'legal');
   const legal = topicsOfProfile(topics, 'legal').map((t) => t.id);
   assert.ok(legal.includes('lg-privacy') && !legal.includes('llm'), '法务身份看不到技术主题');
-  // 主题列表为空时退回全部，避免身份配错导致筛选栏空掉
+  // 没有任何专属主题的身份（配错或未知）只剩通用主题，不会变成空的筛选栏
   assert.deepEqual(
     topicsOfProfile(topics, 'ghost').map((t) => t.id),
-    topics.map((t) => t.id),
+    GENERAL,
   );
   done();
 });
@@ -230,5 +234,103 @@ test('withProfileFlag：内置源按当前身份标记，自定义源总是属�
   assert.equal(f.get('producthunt'), true);
   assert.equal(f.get('custom-x'), true);
   assert.equal([...f.values()].filter(Boolean).length, idsOf('product').size + 1);
+  done();
+});
+
+test('技术身份的主题精简为 大模型 / Agent / AI Native 组织 / AI 硬件 / AI 产品 / Personal AI 产品，再加通用维度', () => {
+  const own = topics.filter((t) => profilesOf(t).includes('tech')).map((t) => t.label);
+  assert.deepEqual(own, ['大模型', 'Agent', 'AI Native 组织', 'AI 硬件', 'AI 产品', 'Personal AI 产品']);
+  assert.deepEqual(
+    topicsOfProfile(topics, 'tech').map((t) => t.label),
+    [...own, '中国政策', '美国政策', '楼市', '财经股票'],
+  );
+});
+
+test('通用维度（profiles 为 "*"）：每个身份都有这四个主题和对应的信息源；切换身份后通用源仍然启用', () => {
+  const generalSources = loadSourceDefs().filter((d) => profilesOf(d).includes('*'));
+  assert.ok(generalSources.length >= 8, '通用信息源太少');
+  for (const p of loadProfiles()) {
+    const ids = topicsOfProfile(topics, p.id).map((t) => t.id);
+    for (const g of GENERAL) assert.ok(ids.includes(g), `${p.id} 缺少通用主题 ${g}`);
+    for (const d of generalSources) assert.ok(idsOf(p.id).has(d.id), `${p.id} 缺少通用源 ${d.id}`);
+  }
+  const { db, done } = tmpDb();
+  syncSources(db);
+  for (const id of ['legal', 'research', 'product']) {
+    applyProfile(db, id);
+    for (const d of generalSources) assert.ok(enabledIds(db).has(d.id), `${id} 下 ${d.id} 应启用`);
+  }
+  done();
+});
+
+test('通用只和通用配对：身份的综合站点不会因通用主题的宽泛关键词放进无关内容；通用站点只按通用主题过滤', () => {
+  assert.equal(shareProfile({ profiles: ['*'] }, { profiles: ['tech'] }), false);
+  assert.equal(shareProfile({ profiles: ['*'] }, { profiles: ['*'] }), true);
+  assert.equal(shareProfile({ profiles: ['tech', 'research'] }, { profiles: ['research'] }), true);
+  assert.equal(shareProfile({}, { profiles: ['tech'] }), true, '省略表示 tech');
+  const hn = filterTopicIds({ id: 'hn' }, topics);
+  assert.ok(hn.has('llm') && !GENERAL.some((g) => hn.has(g)), 'HN（tech）只按 tech 主题过滤');
+  const news = filterTopicIds({ id: 'chinanews-top' }, topics);
+  assert.deepEqual([...news].sort(), [...GENERAL].sort());
+  const custom = filterTopicIds({ id: 'x', custom: 1 }, topics);
+  assert.ok(custom.has('llm') && GENERAL.every((g) => custom.has(g)), '自定义源按全部主题过滤');
+});
+
+test('通用大类：政策 / 楼市 / 财经股票三个类目，每个通用源只归一组，且每组都引用存在的通用主题', () => {
+  const g = listGeneral();
+  assert.equal(g.name, '通用');
+  assert.ok(g.why.length >= 20, '要说明为什么单列');
+  assert.deepEqual(
+    g.categories.map((c) => c.label),
+    ['政策', '楼市', '财经股票'],
+  );
+  const general = loadSourceDefs().filter(isGeneral);
+  const ids = [...g.categories.flatMap((c) => c.sourceIds), ...g.others];
+  assert.equal(ids.length, general.length, '每个通用源都要出现在某一组');
+  assert.deepEqual([...ids].sort(), general.map((d) => d.id).sort());
+  assert.equal(g.others.length, 0, '每个通用源都应标注 topics');
+  const known = new Set(topics.filter(isGeneral).map((t) => t.id));
+  for (const c of g.categories) {
+    assert.ok(c.sourceIds.length >= 1, `${c.label} 没有信息源`);
+    for (const t of c.topics) assert.ok(known.has(t), `${c.label} 引用了不存在的通用主题 ${t}`);
+  }
+});
+
+test('档案列表的计数不含通用源与通用主题；通用块单独给出数量', () => {
+  const { db, done } = tmpDb();
+  const r = listProfiles(db, topics);
+  const general = loadSourceDefs().filter(isGeneral);
+  for (const p of r.profiles) {
+    assert.equal(p.count, loadSourceDefs().filter((d) => !isGeneral(d) && inProfile(d, p.id)).length, `${p.id} 的源计数`);
+    assert.equal(p.topicCount, topics.filter((t) => !isGeneral(t) && inProfile(t, p.id)).length, `${p.id} 的主题计数`);
+  }
+  assert.equal(r.general.count, general.length);
+  assert.equal(r.general.name, '通用');
+  assert.ok(r.general.categories.length >= 3);
+  done();
+});
+
+test('切换身份不动通用源：手动停用 / 启用的通用源在多次切换后保持原样', () => {
+  const { db, done } = tmpDb();
+  syncSources(db);
+  const general = loadSourceDefs().filter(isGeneral);
+  const off = general[0].id;
+  const on = general[1].id;
+  db.prepare('UPDATE sources SET enabled = 0 WHERE id = ?').run(off);
+  db.prepare('UPDATE sources SET enabled = 1 WHERE id = ?').run(on);
+  for (const p of ['legal', 'research', 'founder', 'tech']) applyProfile(db, p);
+  const row = (id: string) => (db.prepare('SELECT enabled FROM sources WHERE id = ?').get(id) as { enabled: number }).enabled;
+  assert.equal(row(off), 0, '停用的通用源没有被切换重新启用');
+  assert.equal(row(on), 1, '启用的通用源没有被切换停用');
+  done();
+});
+
+test('withProfileFlag 标出通用源：界面据此把通用和身份的信息源分开显示', () => {
+  const { db, done } = tmpDb();
+  syncSources(db);
+  const general = new Set(loadSourceDefs().filter(isGeneral).map((d) => d.id));
+  const rows = withProfileFlag(db, db.prepare('SELECT id, custom FROM sources').all() as { id: string; custom: number }[]);
+  for (const r of rows) assert.equal(r.general, general.has(r.id), `${r.id} 的通用标记不对`);
+  assert.equal(rows.filter((r) => r.general).length, general.size);
   done();
 });

@@ -1,5 +1,5 @@
 {
-  "$comment": "信息源登记。只采集公开 RSS/Atom/API；遵守 robots.txt（明确拒绝爬虫的站点如 Reddit、36氪 不采集）；每域名限速 1 次/秒；不绕过付费墙。profiles 为该源所属的职业档案（省略表示只属于 ai）；filter=true 表示只保留命中关注主题的条目。kind: feed | hf-models | github-releases | reach（经 Agent-Reach 采集，reach 为命令参数）| page-list（政府网站文章列表页，只取同域名文章链接）。grp: lab 官方 | model 模型发布 | blog 大牛博客 | community 社区 | paper 论文 | media 媒体 | release 开源发布 | reg 合规监管。",
+  "$comment": "信息源登记。只采集公开 RSS/Atom/API；遵守 robots.txt（明确拒绝爬虫的站点如 Reddit、36氪 不采集）；每域名限速 1 次/秒；不绕过付费墙。profiles 为该源所属的职业档案（省略表示只属于 tech，写 [\"*\"] 表示所有身份通用）；filter=true 表示只保留命中关注主题的条目。kind: feed | hf-models | github-releases | reach（经 Agent-Reach 采集，reach 为命令参数）| page-list（政府网站文章列表页，只取同域名文章链接）。grp: lab 官方 | model 模型发布 | blog 大牛博客 | community 社区 | paper 论文 | media 媒体 | release 开源发布 | reg 合规监管。",
   "sources": [
     {"id": "cac-wxfb", "name": "网信办·网信发布", "url": "https://www.cac.gov.cn/wxzw/wxfb/A093702index_1.htm", "kind": "page-list", "grp": "reg", "lang": "zh", "maxItems": 20, "profiles": ["tech", "legal"]},
     {"id": "cac-zcfg", "name": "网信办·政策法规", "url": "https://www.cac.gov.cn/wxzw/zcfg/A093703index_1.htm", "kind": "page-list", "grp": "reg", "lang": "zh", "maxItems": 20, "profiles": ["tech", "legal"]},
@@ -98,7 +98,7 @@
     {"id": "economist-fin", "name": "The Economist 金融与经济", "url": "https://www.economist.com/finance-and-economics/rss.xml", "grp": "media", "lang": "en", "maxItems": 8, "profiles": ["finance", "founder"]},
     {"id": "seekingalpha", "name": "Seeking Alpha 市场动态", "url": "https://seekingalpha.com/market_currents.xml", "grp": "media", "lang": "en", "maxItems": 10, "profiles": ["finance", "founder"]},
     {"id": "jiemian", "name": "界面新闻", "url": "https://a.jiemian.com/index.php?m=article&a=rss", "grp": "media", "lang": "zh", "maxItems": 10, "profiles": ["finance"]},
-    {"id": "chinanews-fin", "name": "中国新闻网·财经", "url": "https://www.chinanews.com.cn/rss/finance.xml", "grp": "media", "lang": "zh", "maxItems": 10, "profiles": ["finance"]},
+    {"id": "chinanews-fin", "name": "中国新闻网·财经", "url": "https://www.chinanews.com.cn/rss/finance.xml", "grp": "media", "lang": "zh", "maxItems": 10, "profiles": ["*"], "topics": ["gen-stock"], "filter": true},
     {"id": "eeo", "name": "经济观察网", "url": "https://www.eeo.com.cn/rss.xml", "grp": "media", "lang": "zh", "maxItems": 8, "profiles": ["finance"]},
     {"id": "a16z-news", "name": "a16z", "url": "https://www.a16z.news/feed", "grp": "blog", "lang": "en", "maxItems": 8, "profiles": ["founder"]},
     {"id": "yc-blog", "name": "Y Combinator", "url": "https://www.ycombinator.com/blog/rss/", "grp": "blog", "lang": "en", "maxItems": 5, "profiles": ["founder"]},
@@ -175,6 +175,17 @@
     {"id": "arxiv-lg", "name": "arXiv cs.LG", "url": "https://rss.arxiv.org/rss/cs.LG", "grp": "paper", "lang": "en", "maxItems": 10, "profiles": ["research"], "filter": true},
     {"id": "arxiv-cv", "name": "arXiv cs.CV", "url": "https://rss.arxiv.org/rss/cs.CV", "grp": "paper", "lang": "en", "maxItems": 10, "profiles": ["research"], "filter": true},
     {"id": "arxiv-ir", "name": "arXiv cs.IR", "url": "https://rss.arxiv.org/rss/cs.IR", "grp": "paper", "lang": "en", "maxItems": 10, "profiles": ["research"], "filter": true},
-    {"id": "arxiv-stat-ml", "name": "arXiv stat.ML", "url": "https://rss.arxiv.org/rss/stat.ML", "grp": "paper", "lang": "en", "maxItems": 10, "profiles": ["research"], "filter": true}
+    {"id": "arxiv-stat-ml", "name": "arXiv stat.ML", "url": "https://rss.arxiv.org/rss/stat.ML", "grp": "paper", "lang": "en", "maxItems": 10, "profiles": ["research"], "filter": true},
+    {"id": "chinanews-top", "name": "中国新闻网·要闻", "url": "https://www.chinanews.com.cn/rss/importnews.xml", "grp": "media", "lang": "zh", "maxItems": 15, "profiles": ["*"], "topics": ["gen-cn-policy"], "filter": true},
+    {"id": "chinanews-china", "name": "中国新闻网·时政", "url": "https://www.chinanews.com.cn/rss/china.xml", "grp": "media", "lang": "zh", "maxItems": 15, "profiles": ["*"], "topics": ["gen-cn-policy"], "filter": true},
+    {"id": "fedreg-presidential", "name": "联邦公报·总统文件", "url": "https://www.federalregister.gov/api/v1/documents.rss?conditions%5Btype%5D%5B%5D=PRESDOCU", "grp": "reg", "lang": "en", "maxItems": 10, "profiles": ["*"], "topics": ["gen-us-policy"]},
+    {"id": "npr-politics", "name": "NPR 政治", "url": "https://feeds.npr.org/1014/rss.xml", "grp": "media", "lang": "en", "maxItems": 10, "profiles": ["*"], "topics": ["gen-us-policy"], "filter": true},
+    {"id": "ustr", "name": "美国贸易代表办公室 USTR", "url": "https://ustr.gov/rss.xml", "grp": "reg", "lang": "en", "maxItems": 8, "profiles": ["*"], "topics": ["gen-us-policy"]},
+    {"id": "politico", "name": "Politico 政治", "url": "https://rss.politico.com/politics-news.xml", "grp": "media", "lang": "en", "maxItems": 10, "profiles": ["*"], "topics": ["gen-us-policy"], "filter": true},
+    {"id": "scmp-property", "name": "南华早报·地产", "url": "https://www.scmp.com/rss/96/feed", "grp": "media", "lang": "en", "maxItems": 10, "profiles": ["*"], "topics": ["gen-property"]},
+    {"id": "scmp-business", "name": "南华早报·商业", "url": "https://www.scmp.com/rss/92/feed", "grp": "media", "lang": "en", "maxItems": 10, "profiles": ["*"], "topics": ["gen-stock"], "filter": true},
+    {"id": "cnbc-investing", "name": "CNBC Investing", "url": "https://www.cnbc.com/id/15839069/device/rss/rss.html", "grp": "media", "lang": "en", "maxItems": 10, "profiles": ["*"], "topics": ["gen-stock"], "filter": true},
+    {"id": "investing-news", "name": "Investing.com 财经快讯", "url": "https://www.investing.com/rss/news.rss", "grp": "media", "lang": "en", "maxItems": 10, "profiles": ["*"], "topics": ["gen-stock"], "filter": true},
+    {"id": "sfc-press", "name": "香港证监会 SFC", "url": "https://www.sfc.hk/en/RSS-Feeds/Press-releases", "grp": "reg", "lang": "en", "maxItems": 8, "profiles": ["*"], "topics": ["gen-stock"]}
   ]
 }

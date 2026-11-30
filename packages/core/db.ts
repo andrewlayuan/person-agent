@@ -628,6 +628,17 @@ const MIGRATIONS: string[] = [
     at INTEGER NOT NULL
   );
   `,
+  // 19：每个主题的小结与趋势分析（动态页各主题标签下展示），按职业身份分别保存最新一份；取代原来的整体简报（briefs 表不再使用，旧数据保留）
+  `
+  CREATE TABLE topic_digests (
+    profile TEXT NOT NULL,
+    topic TEXT NOT NULL,
+    content TEXT NOT NULL,
+    item_ids TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (profile, topic)
+  );
+  `,
 ];
 
 export type DB = DatabaseSync;

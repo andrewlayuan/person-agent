@@ -6,7 +6,7 @@ import { parseFeed, parseGithubReleases, parseHfModels, parsePageList } from '..
 import type { FeedEntry } from '../../packages/core/feed.ts';
 import { allowHost, politeFetch } from '../../packages/core/net.ts';
 import type { Reach } from '../../packages/core/reach.ts';
-import { DEFAULT_PROFILE, normalizeProfileId, profilesOf } from './profile-id.ts';
+import { inProfile, normalizeProfileId, shareProfile } from './profile-id.ts';
 import { detectLang, normTitle, normalizeUrl, titleSimilarity } from './text.ts';
 import type { Topic, TopicMatcher } from './text.ts';
 
@@ -23,8 +23,10 @@ export interface SourceDef {
   lang?: string;
   filter?: boolean;
   maxItems?: number;
-  /** 所属的职业档案 id（见 profiles.json）；省略表示只属于 tech */
+  /** 所属的职业档案 id（见 profiles.json）；省略表示只属于 tech；["*"] 表示所有档案通用 */
   profiles?: string[];
+  /** 通用源（profiles 为 ["*"]）所属的通用主题 id，只用于信息源页的分组展示（政策 / 楼市 / 财经股票），取第一个命中的分组 */
+  topics?: string[];
 }
 
 export interface SourceRow {
@@ -99,7 +101,7 @@ export function syncSources(db: DB): void {
     db.prepare('DELETE FROM sources WHERE id = ?').run(r.id);
   }
   for (const d of defs) {
-    upsert.run(d.id, d.name, d.url, d.kind ?? 'feed', d.grp ?? 'media', d.lang ?? 'en', d.filter ? 1 : 0, d.maxItems ?? 30, d.reach ? JSON.stringify(d.reach) : null, (d.profiles?.length ? d.profiles : [DEFAULT_PROFILE]).includes(activeId) ? 1 : 0);
+    upsert.run(d.id, d.name, d.url, d.kind ?? 'feed', d.grp ?? 'media', d.lang ?? 'en', d.filter ? 1 : 0, d.maxItems ?? 30, d.reach ? JSON.stringify(d.reach) : null, inProfile(d, activeId) ? 1 : 0);
   }
   for (const r of db.prepare('SELECT url FROM sources').all() as { url: string }[]) {
     try {
@@ -179,12 +181,7 @@ export function insertEntries(db: DB, src: SourceRow, entries: FeedEntry[], matc
  */
 export function filterTopicIds(src: { id: string; custom?: number | null }, topics: Topic[]): Set<string> {
   const def = src.custom ? undefined : loadSourceDefs().find((d) => d.id === src.id);
-  const mineProfiles = def ? profilesOf(def) : null;
-  return new Set(
-    topics
-      .filter((t) => t.id !== 'product' && (!mineProfiles || profilesOf(t).some((p) => mineProfiles.includes(p))))
-      .map((t) => t.id),
-  );
+  return new Set(topics.filter((t) => t.id !== 'product' && (!def || shareProfile(t, def))).map((t) => t.id));
 }
 
 function fromReach(items: Awaited<ReturnType<Reach['run']>>): FeedEntry[] {

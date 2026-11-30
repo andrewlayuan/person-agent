@@ -9,7 +9,8 @@ import { searchKb } from '../../packs/kb/search.ts';
 import { KB_LIMITS } from '../../packs/kb/types.ts';
 import { recallHistory } from '../../packs/memory/context.ts';
 import { profileMarkdown } from '../../packs/memory/store.ts';
-import { latestBrief } from '../../packs/radar/analyze.ts';
+import { FOCUS_DIGEST, FOCUS_LABEL, getDigest } from '../../packs/radar/digest.ts';
+import { getActiveProfile, topicsOfProfile } from '../../packs/radar/profiles.ts';
 import { getItem, listItems } from '../../packs/radar/query.ts';
 import type { ItemView } from '../../packs/radar/query.ts';
 import { loadTopics } from '../../packs/radar/text.ts';
@@ -66,9 +67,9 @@ export const TOOLS = [
     inputSchema: { type: 'object', properties: { id: { type: 'integer', minimum: 1 } }, required: ['id'], additionalProperties: false },
   },
   {
-    name: 'radar_brief',
-    description: '读取最近一次生成的每日 AI 简报（含编号来源）。',
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    name: 'radar_digest',
+    description: '读取当前身份各主题的小结与趋势分析（含编号来源）。不传 topic 时列出所有主题，传主题 id 或名称时只读该主题；传 focus（我的关注）时读个人小结：近期更新、与用户项目的关联和建议。',
+    inputSchema: { type: 'object', properties: { topic: { type: 'string', maxLength: 40 } }, additionalProperties: false },
   },
   {
     name: 'memory_profile',
@@ -261,10 +262,25 @@ export function callTool(name: string, args: Record<string, unknown>, d: DB = da
       if (!it) throw new Error('条目不存在');
       return [fmt([it]), '', '正文：', it.content || '（无）', ...(it.translation_zh ? ['', '中文译文：', it.translation_zh] : [])].join('\n');
     }
-    case 'radar_brief': {
-      const b = latestBrief(d);
-      if (!b) return '还没有生成过简报。';
-      return `${b.content}\n\n来源：\n${b.items.map((x) => `[${x.n}] ${x.title} — ${x.url}`).join('\n')}`;
+    case 'radar_digest': {
+      const profile = getActiveProfile(d);
+      const want = typeof args.topic === 'string' ? args.topic.trim() : '';
+      const fmtDigest = (label: string, g: NonNullable<ReturnType<typeof getDigest>>) =>
+        `# ${label}\n${g.content}\n\n来源：\n${g.items.map((x) => `[${x.n}] ${x.title} — ${x.url}`).join('\n')}`;
+      const focusWanted = want === FOCUS_DIGEST || want === FOCUS_LABEL || want === '★ 我的关注';
+      if (focusWanted) {
+        const g = getDigest(d, profile, FOCUS_DIGEST);
+        return g ? fmtDigest(FOCUS_LABEL, g) : '还没有生成「我的关注」小结。在页面上点「生成」，或等下一轮采集后自动更新。';
+      }
+      const list = topicsOfProfile(topics, profile).filter((t) => !want || t.id === want || t.label === want);
+      if (!list.length) throw new Error('主题不存在');
+      const out = list.flatMap((t) => {
+        const g = getDigest(d, profile, t.id);
+        return g ? [fmtDigest(t.label, g)] : [];
+      });
+      const focus = !want ? getDigest(d, profile, FOCUS_DIGEST) : null;
+      if (focus) out.unshift(fmtDigest(FOCUS_LABEL, focus));
+      return out.length ? out.join('\n\n') : '还没有生成过主题小结。';
     }
     case 'memory_profile':
       return profileMarkdown(d, 6000);
