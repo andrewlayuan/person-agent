@@ -130,3 +130,11 @@ test('sources.json：政策与楼市的官方、专业媒体源登记为通用�
   }
   assert.ok(!defs.some((d: { url: string }) => new URL(d.url).hostname === 'www.pbc.gov.cn'), '人民银行 robots.txt 禁止抓取，不登记');
 });
+
+test('sources.json：Anthropic 新闻、宝玉、橡树资本备忘录', () => {
+  const defs = JSON.parse(fs.readFileSync(new URL('./sources.json', import.meta.url), 'utf8')).sources;
+  const by = (id: string) => defs.find((x: { id: string }) => x.id === id);
+  assert.deepEqual([by('anthropic-news').kind, by('anthropic-news').grp, by('anthropic-news').profiles], ['page-list', 'lab', undefined]);
+  assert.equal(by('baoyu').url, 'https://s.baoyu.io/feed.xml', 'baoyu.io/feed.xml 会 301 跳到 s.baoyu.io');
+  assert.deepEqual([by('oaktree-memos').kind, by('oaktree-memos').profiles], ['page-list', ['finance', 'founder']]);
+});

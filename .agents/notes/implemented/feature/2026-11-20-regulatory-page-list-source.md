@@ -9,9 +9,9 @@ Status: implemented
 ## 决策
 
 - 新增信息源类型 `page-list`。解析器是 [feed.ts](../../../../packages/core/feed.ts) 里的 `parsePageList(html, pageUrl, now?)`：
-  - 逐个 `<a>` 检查（最初是逐个 `<li>` 取第一个链接，2026-11-30 为了接入表格布局的列表页改成逐个链接）。只收 http(s) 链接，而且主机名必须与列表页相同、路径必须匹配 `ARTICLE_PATHS` 里的一种：网信办 `/YYYY-MM/DD/c_数字.htm`、TRS 发布系统 `/YYYYMM/tYYYYMMDD_数字.html`、中国政府网 `/YYYYMM/content_数字.htm`、人民银行式 `/YYYYMMDD+时间戳/index.html`、媒体 `/news|article/数字.html`；重复的链接去掉。
+  - 逐个 `<a>` 检查（最初是逐个 `<li>` 取第一个链接，2026-11-30 为了接入表格布局的列表页改成逐个链接）。只收 http(s) 链接，而且主机名必须与列表页相同、路径必须匹配 `ARTICLE_PATHS` 里的一种：网信办 `/YYYY-MM/DD/c_数字.htm`、TRS 发布系统 `/YYYYMM/tYYYYMMDD_数字.html`、中国政府网 `/YYYYMM/content_数字.htm`、人民银行式 `/YYYYMMDD+时间戳/index.html`、媒体 `/news|article/数字.html`；重复的链接去掉。规则可以带 `host`，只对这个域名生效：英文网站的路径多是 `/news/<slug>` 这类通用写法，不限定域名会把别的网站的导航链接当成文章。目前有 Anthropic 新闻 `/news/带连字符的slug`（单个单词的是分类页）和橡树资本备忘录 `/insights/memo/<slug>`。
   - 标题依次取 `title` 属性、链接里的 `<h1>`–`<h6>`、链接文字（去掉标签、解码实体），最多 300 字。
-  - 日期优先取路径里的年月日（东八区零点）；路径不带日期时，取链接开头往后约 600 字符内的第一个日期，「11-06 22:03」这类不带年份的按今年算，晚于现在两天以上算去年。
+  - 日期优先取路径里的年月日（东八区零点）；路径不带日期时，取链接开头往后约 600 字符内的第一个日期，「11-06 22:03」这类不带年份的按今年算，晚于现在两天以上算去年。也认「Oct 18, 2026」这类英文日期。带 `cardDate` 的规则（Anthropic）日期位置不固定：同一页里卡片式的日期在标题前、列表式的在摘要和分类之后，所以先收集全部文章链接，再在这篇文章自己的区域里找——在 `<article>` 里先往前找，没有再往后找到下一篇文章的链接或 `</article>` 为止，只认带年份的日期，取不到就不填（采集时按当时时间入库），不借用相邻文章的日期。
   - `content` 留空。正文由已有的正文补全（[enrich.ts](../../../../packs/radar/enrich.ts)）在通过公网与 robots 检查后读取。
 - [collect.ts](../../../../packs/radar/collect.ts) 的 `parseEntries` 按信息源类型分派解析器。`page-list` 一条都没解析出来时抛出「页面结构可能已变化（未解析到文章链接）」，作为采集错误显示，不会静默返回空结果。列表页本身照常经 `politeFetch` 抓取。
 - [sources.json](../../../../packs/radar/sources.json) 内置两个源：`cac-wxfb`（网信发布）和 `cac-zcfg`（政策法规），都是 `grp: "reg"`、`maxItems: 20`。`GROUPS` 新增 `reg: '合规监管'`。这两个源上的 `profiles` 字段是后来职业档案功能加的，不属于本决策。

@@ -154,3 +154,40 @@ test('parsePageList：TRS 与政府网路径、表格布局、标题标签、不
     ['没有日期', undefined],
   ]);
 });
+
+test('parsePageList：按域名限定的路径（Anthropic 新闻、橡树资本备忘录），英文日期、日期在同一篇文章的区域里', () => {
+  const anthropic = parsePageList(
+    `<article><a href="/claude-fable-5-2"><h2>根路径的发布页</h2></a></article>
+     <article><header><p><a href="/news/announcements">Announcements</a></p><time>Oct 18, 2026</time></header>
+       <a tabindex="-1" aria-hidden="true" href="/news/public-benefit-fund"><img alt="Investing in the public benefit" srcSet="${'https://assets.example/x.png 640w, '.repeat(40)}"></a>
+       <a href="/news/public-benefit-fund"><h3>Investing in the public benefit</h3><p>摘要</p></a></article>
+     <article><header><p><a href="/news/product">Product</a></p></header>
+       <a href="/news/no-date-here"><h3>No date</h3></a></article>
+     <article><header><time>Sept 3, 2026</time></header><a href="https://www.anthropic.com/news/s1-sec"><h3>S-1</h3></a></article>
+     <div><div><a href="/news/ipo-close"><span><h3>IPO closes</h3></span></a></div>
+       <div><a tabindex="-1" href="/news/ipo-close"><p>${'Long excerpt. '.repeat(80)}</p></a></div>
+       <div><a href="/news/announcements">Announcements</a></div><div><time>Oct 29, 2026</time></div></div>
+     <div><a href="/news/list-no-date"><h3>List row without date</h3></a></div>
+     <div><a href="/news/next-row"><h3>Next row</h3></a><time>Oct 1, 2026</time></div>`,
+    'https://www.anthropic.com/news',
+  );
+  assert.deepEqual(anthropic.map((e) => [e.url, e.title, e.publishedAt]), [
+    ['https://www.anthropic.com/news/public-benefit-fund', 'Investing in the public benefit', Date.UTC(2026, 9, 17, 16)],
+    ['https://www.anthropic.com/news/no-date-here', 'No date', undefined],
+    ['https://www.anthropic.com/news/s1-sec', 'S-1', Date.UTC(2026, 8, 2, 16)],
+    ['https://www.anthropic.com/news/ipo-close', 'IPO closes', Date.UTC(2026, 9, 28, 16)],
+    ['https://www.anthropic.com/news/list-no-date', 'List row without date', undefined],
+    ['https://www.anthropic.com/news/next-row', 'Next row', Date.UTC(2026, 8, 30, 16)],
+  ], '分类页（单个单词）、根路径不收；卡片式日期在标题前、列表式在摘要后；取不到不借用相邻文章的');
+  const oaktree = parsePageList(
+    `<a class="oc-title-link" href="/insights/memo/a-layman-thinks-about-ai">A Layman Thinks About AI</a>
+     <time class="oc-date" datetime="2026-09-22T07:00:00.0000000Z" pubdate title="Time posted: >9/22/2026 7:00:00 AM (UTC)">Sep 22, 2026</time>
+     <a href="/insights/memos">Memos</a>`,
+    'https://www.oaktreecapital.com/insights/memos',
+  );
+  assert.deepEqual(oaktree.map((e) => [e.url, e.publishedAt]), [
+    ['https://www.oaktreecapital.com/insights/memo/a-layman-thinks-about-ai', Date.UTC(2026, 8, 21, 16)],
+  ]);
+  const other = parsePageList('<a href="/news/some-english-slug"><h3>别的网站</h3></a>', 'https://www.yicai.com/news/loushi/');
+  assert.equal(other.length, 0, '按域名限定的规则不影响其他网站');
+});

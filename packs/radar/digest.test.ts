@@ -131,6 +131,7 @@ test('generateDigest：通用维度按「发生了什么→历史对照→政策
   for (const h of ['## 这周发生了什么', '## 放到历史里看', '## 政策在释放什么信号', '## 接下来可能怎么走']) assert.ok(user.includes(`「${h}」`), h);
   assert.match(user, /说大白话/);
   assert.match(user, /「如果……就……」/);
+  assert.match(user, /「看错的信号：……」/, '每条推演写明什么情况说明判断错了');
   assert.match(user, /不给买房卖房、买卖股票的建议/);
   assert.match(user, /分析思路：按看楼市常用的五个方面推演：供需/);
   assert.match(user, /\[1\] \(国家统计局·数据发布｜重要度3｜/);
@@ -147,6 +148,19 @@ test('generateDigest：通用维度按「发生了什么→历史对照→政策
 test('topics.json：四个通用主题都有小结用的分析思路', () => {
   for (const id of ['gen-cn-policy', 'gen-us-policy', 'gen-property', 'gen-stock']) assert.ok((byId(id).digestFrame ?? '').length >= 40, id);
   assert.ok(!topics.some((t) => t.digestFrame && !(t.profiles ?? []).includes('*')), '只有通用主题用 digestFrame');
+});
+
+test('topics.json：分析思路覆盖措辞对比、领先指标、预期差，且不点名人物', () => {
+  const policy = byId('gen-cn-policy').digestFrame ?? '';
+  assert.match(policy, /措辞/);
+  assert.match(policy, /条目里引用了原文/, '措辞对比只基于条目原文，不凭记忆补');
+  assert.match(policy, /配套细则/);
+  const property = byId('gen-property').digestFrame ?? '';
+  for (const k of ['领先', '挂牌量', '租售比', '居民中长期贷款', '长期看人口']) assert.ok(property.includes(k), k);
+  const stock = byId('gen-stock').digestFrame ?? '';
+  for (const k of ['预期差', '周期', '先想']) assert.ok(stock.includes(k), k);
+  const all = topics.map((t) => t.digestFrame ?? '').join('');
+  assert.doesNotMatch(all, /巴菲特|芒格|达利欧|任泽平|高善文|马克斯|口吻/, '只写分析思路，不模仿具体人物');
 });
 
 test('refreshDigests：把读者所在地传给每个主题小结', async () => {
