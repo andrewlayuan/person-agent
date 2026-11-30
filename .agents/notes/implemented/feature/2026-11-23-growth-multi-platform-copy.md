@@ -60,3 +60,7 @@ Status: implemented
 - 提交：3a08d24、16ea77a、532e219、d0dedcd、73bffed、0ef0ceb、3d7ed31
 - 代码：[platforms.ts](../../../../packs/growth/platforms.ts)（`PLATFORMS`、`validateFields`、`lengthNotes`、`missingPaths`、`renderCopy`）、[gen.ts](../../../../packs/growth/gen.ts)（`buildGenMessages`、`unfence`、`stripLinks`、`cleanFields`、`generateCopy`）、[store.ts](../../../../packs/growth/store.ts)（`checkCampaign`、`inputHash`、`writeRevision`、`finalizeCopy`）、[growth-api.ts](../../../../apps/server/growth-api.ts)、[growth.js](../../../../apps/server/public/growth.js)（`genOne`、`runGen`、`putCopy`）、[db.ts](../../../../packages/core/db.ts) 迁移 13
 - 相关记录：[广告法自查与 AI 复核](2026-11-23-growth-ad-law-self-check.md)
+
+## 相关记录
+
+- [生成时引用 marketingskills 的写作方法段落](2026-12-01-growth-marketingskills-methods.md)

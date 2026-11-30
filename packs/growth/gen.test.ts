@@ -51,6 +51,31 @@ test('提示词：平台要求、字段结构、禁用说法、素材声明；�
   assert.match(buildGenMessages(getPlatform('video'), C, NO_CTX)[0].content as string, /"shots": \[\{"scene"/);
 });
 
+test('提示词：没有 marketingskills 时与原来一致；有时在 JSON 结构前插入方法材料并声明优先级', () => {
+  const xhs = getPlatform('xhs');
+  const plain = buildGenMessages(xhs, C, NO_CTX);
+  assert.deepEqual(buildGenMessages(xhs, C, NO_CTX, []), plain);
+  assert.deepEqual(buildGenMessages(xhs, C, NO_CTX, undefined), plain);
+  assert.doesNotMatch(plain[0].content as string, /<method|marketingskills/);
+  const sections = [
+    { skill: 'copywriting', heading: 'No AI Tells', text: 'Never write contrast reveals.' },
+    { skill: 'social/chinese-platforms', heading: 'Xiaohongshu', text: 'Users search it like a review site.' },
+  ];
+  const m = buildGenMessages(xhs, C, NO_CTX, sections);
+  const sys = m[0].content as string;
+  assert.deepEqual(m[1], plain[1], '用户消息不变');
+  assert.match(sys, /<method skill="copywriting" section="No AI Tells">\nNever write contrast reveals\.\n<\/method>/);
+  assert.match(sys, /<method skill="social\/chinese-platforms" section="Xiaohongshu">/);
+  assert.match(sys, /marketingskills/);
+  assert.match(sys, /输出用中文/);
+  assert.match(sys, /\[NEED/, '要求不写占位标记');
+  assert.match(sys, /具体的内容只能来自产品资料/, '「写具体」不能变成编数字');
+  assert.match(sys, /<\/method>\n摘录到此结束。效果对比/, '摘录后再提醒一次不编效果数字');
+  assert.match(sys, /以本提示的平台写作要求、JSON 结构和合规要求为准/);
+  assert.ok(sys.indexOf('</method>') < sys.indexOf('只输出一个 JSON 对象'), '方法材料在输出结构之前');
+  assert.ok(sys.indexOf('合规要求（《广告法》）') > sys.lastIndexOf('</method>'), '合规要求在方法材料之后');
+});
+
 test('清洗：缺字段 502、去网址与链接语法、去 #、截到 2 倍、数组上限、去代码围栏', () => {
   const xhs = getPlatform('xhs');
   for (const bad of ['不是 JSON', '[]', '{"title":"t"}', '{"title":"t","body":"","tags":["a"]}', '{"title":"t","body":"b","tags":[]}', '{"title":"t","body":"b","tags":"a"}']) {
@@ -80,6 +105,21 @@ test('generateCopy：参数、写入 generate 版本与 genHash、自查命中',
   assert.deepEqual([c.rev, c.origin, c.stale], [1, 'generate', false]);
   assert.equal(c.check.hits[0].text, '最好');
   assert.equal((db.prepare('SELECT gen_hash FROM gr_copies WHERE id = ?').get(cid) as { gen_hash: string }).gen_hash, inputHash(getCampaign(db, id)));
+  done();
+});
+
+test('generateCopy：只把该平台的方法段落放进提示词', async () => {
+  const { db, done } = setup();
+  const id = createCampaign(db, C, ['xhs']);
+  const cid = getCampaign(db, id).copies[0].id;
+  const llm = stubLlm([XHS_OUT]);
+  let sys = '';
+  const chat = llm.chat.bind(llm);
+  llm.chat = async (m, o) => ((sys = m[0].content as string), chat(m, o));
+  const methods = { xhs: [{ skill: 'social', heading: 'Hook Formulas', text: 'XHS-HOOK' }], landing: [{ skill: 'copywriting', heading: 'CTA Copy Guidelines', text: 'LANDING-CTA' }] };
+  await generateCopy(db, llm, cid, { methods });
+  assert.match(sys, /XHS-HOOK/);
+  assert.doesNotMatch(sys, /LANDING-CTA/);
   done();
 });
 

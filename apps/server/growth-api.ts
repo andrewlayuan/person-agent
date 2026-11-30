@@ -5,6 +5,7 @@ import type { Llm } from '../../packages/core/llm.ts';
 import { AI_NOTICE, RULES } from '../../packs/growth/checker.ts';
 import { exportCampaign, parseExportFormat } from '../../packs/growth/export.ts';
 import { generateCopy } from '../../packs/growth/gen.ts';
+import type { MethodKit } from '../../packs/growth/methods.ts';
 import { PLATFORMS } from '../../packs/growth/platforms.ts';
 import { reviewCopy } from '../../packs/growth/review.ts';
 import {
@@ -18,6 +19,8 @@ import { HttpError, contentDisposition, readJson, sendJson } from './http.ts';
 export interface GrowthDeps {
   db: DB;
   llm: Llm;
+  /** marketingskills 写作方法段落（按平台）；未安装时为空 */
+  methods?: MethodKit;
 }
 
 /** 文案字段最长约 3000 字 ×3 倍，按 UTF-8 最坏 4 字节加 JSON 转义留余量 */
@@ -105,7 +108,7 @@ async function route(deps: GrowthDeps, req: http.IncomingMessage, res: http.Serv
   switch (c) {
     case 'generate':
       needLlm(deps);
-      return sendJson(res, 200, { copy: await generateCopy(db, deps.llm, id) }), true;
+      return sendJson(res, 200, { copy: await generateCopy(db, deps.llm, id, { methods: deps.methods }) }), true;
     case 'review':
       needLlm(deps);
       return sendJson(res, 200, { copy: await reviewCopy(db, deps.llm, id) }), true;

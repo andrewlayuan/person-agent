@@ -18,11 +18,12 @@
 | `packs/wiki` | 知识库 Wiki：资料摄入、页面与版本、体检、提问、撤销、图片、导出、评审召回 |
 | `integrations/dsh/skills/pm-advisor` | DSH 中的产品顾问入口 skill |
 | `scripts/setup-pm-skills.sh` | 拉取 pm-skills（锁定提交）并链接到 `.dsh/skills/` |
+| `scripts/setup-marketingskills.sh` | 拉取 marketingskills（锁定提交），运营文案生成时引用其中的写作方法 |
 | `mcp/opc-radar` | 只读 MCP 服务（stdio） |
 | `integrations/dsh` | DeepSeek Harness 的 overlay 配置 |
 | `bin/dsh` | 本地 DSH 入口（Node 24，`DSH_HOME=/opt/opc-agent/.dsh`） |
 | `bin/agent-reach` | Agent-Reach 入口（独立 venv，HOME 隔离在 `.agent-reach-home/`） |
-| `deepseek-harness/`、`dsh-superagent-prototype/`、`agent-reach/`、`pm-skills/` | 上游仓库（单独维护，不纳入本仓库） |
+| `deepseek-harness/`、`dsh-superagent-prototype/`、`agent-reach/`、`pm-skills/`、`marketingskills/` | 上游仓库（单独维护，不纳入本仓库） |
 | `opc-agent-starter/` | L3 护栏 starter（未启用） |
 
 ## 运行
@@ -71,6 +72,7 @@ npm test
 | `OPC_FULLTEXT_LIMIT` | 可选，每轮最多用 Agent-Reach 补全多少条正文，默认 25，设为 0 关闭 |
 | `OPC_AGENT_REACH` | 可选，设为 `off` 停用 Agent-Reach |
 | `OPC_PM_SKILLS_DIR` | 可选，pm-skills 目录，默认 `./pm-skills` |
+| `OPC_MARKETING_SKILLS_DIR` | 可选，marketingskills 目录，默认 `./marketingskills` |
 | `OPC_WIKI_DAILY_CALLS` | 可选，Wiki 后台任务（摄入、体检、生成缺页、提问）每天最多调用模型的次数，默认 200，范围 1–100000（超出时取边界值，不是数字时服务拒绝启动） |
 | `OPC_SKILLS` | 可选，设为 `off` 关闭技能沉淀和技能参考（已有技能保留，可查看和编辑） |
 | `OPC_SKILL_DAILY_CALLS` | 可选，技能沉淀每天最多调用模型的次数（自动和「立即沉淀」合计，失败也计入），默认 12，范围 0–1000，设为 0 停用沉淀 |
@@ -230,6 +232,12 @@ DSH 中可以直接说「用产品顾问帮我评估……」，`pm-advisor` ski
 - **AI 生成声明**：自查清单顶部和导出末尾固定提醒：文案由 AI 起草，发布时请用平台的「AI 生成」声明功能标注（《人工智能生成合成内容标识办法》第十条第一款）。
 
 规则与样例集在 `packs/growth/checker.ts`、`packs/growth/fixtures.ts`，条款按官方原文核对。自查结果为发布前参考，不替代平台审核和法务意见。未配置 `DEEPSEEK_API_KEY` 时不能生成和复核，可以手动填写，本地自查、定稿与导出照常。
+
+**写作方法（marketingskills）**：安装后，生成文案时会把 [marketingskills](https://github.com/coreyhaines31/marketingskills)（MIT，锁定提交 `2bf95ed`）里与写作相关的英文段落附在提示词中，作为写作方法参考。所有平台都附 `copywriting` 的写作原则、文风规则和「No AI Tells」（避免 AI 腔的句式）。此外，小红书附 `social` 的开头钩子和中文平台参考里的小红书、意图词两节；公众号附开头钩子；口播附短视频结构和开头钩子；发布页附页面结构和行动按钮文案两节。每个平台合计不超过 1 万字符，实际 5000–8500 字符。提示词要求：跳过原文里询问用户、读写文件、给备选等步骤；具体内容只能来自产品资料，不编效果数字；与平台要求、输出结构、广告法要求冲突时，以本项目的要求为准。服务只读取这几个 Markdown 文件里列出的段落，不执行仓库里的任何脚本，拒绝符号链接和超过 64KB 的文件。不安装时，提示词与安装前完全一致。AI 复核不使用这些材料。
+
+```sh
+sh scripts/setup-marketingskills.sh   # 首次安装或升级（升级时先修改脚本里的 MARKETING_SKILLS_REV），之后重启服务
+```
 
 ## 我的
 

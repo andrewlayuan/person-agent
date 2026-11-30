@@ -32,6 +32,7 @@ import type { AdvisorEvent } from '../../packs/pm/advisor.ts';
 import { AttachmentError, AttachmentStore, LIMITS } from '../../packs/pm/attachments.ts';
 import { exportMarkdown, renderPrintHtml } from '../../packs/pm/render.ts';
 import { defaultSkillsDir, loadPmSkills } from '../../packs/pm/skills.ts';
+import { countMethods, defaultMarketingDir, loadMarketingMethods } from '../../packs/growth/methods.ts';
 import { ProtoRunner } from '../../packs/proto/runner.ts';
 import { getVersion as getProtoVersion, recover as recoverProtos } from '../../packs/proto/store.ts';
 import { getInterests, setInterests } from '../../packs/radar/prefs.ts';
@@ -58,6 +59,8 @@ const radar = new Radar(db, cfg, undefined, {
 const skillKeeper = new SkillKeeper(db, radar.llm, { enabled: cfg.skillsEnabled, dailyCalls: cfg.skillDailyCalls });
 const keeper = new MemoryKeeper(db, radar.llm, { after: () => skillKeeper.notify() });
 const pmSkillsDir = defaultSkillsDir();
+const marketingDir = defaultMarketingDir();
+const marketingMethods = loadMarketingMethods(marketingDir);
 const files = new AttachmentStore(db, path.join(cfg.dataDir, 'uploads'), radar.llm);
 const kbFiles = new KbFiles(db, path.join(cfg.dataDir, 'kb'), radar.llm);
 const kbExpander = new KbExpander(db, radar.llm, { enabled: cfg.kbExpand, dailyCalls: cfg.kbExpandDailyCalls, log: (s) => console.log(s) });
@@ -485,7 +488,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
   if (await handleWikiApi({ db, llm: radar.llm, queue: wikiQueue, assets: wikiAssets, tmpDir: wikiTmp }, req, res, method, url)) return;
   if (await handleProtoApi({ db, runner: protoRunner }, req, res, method, url)) return;
   if (await handleComplianceApi({ db, llm: radar.llm, record }, req, res, method, url)) return;
-  if (await handleGrowthApi({ db, llm: radar.llm }, req, res, method, url)) return;
+  if (await handleGrowthApi({ db, llm: radar.llm, methods: marketingMethods }, req, res, method, url)) return;
 
   // ---------- 产品顾问（pm-skills） ----------
   if (p === '/api/pm/meta' && method === 'GET') {
@@ -750,6 +753,8 @@ server.listen(cfg.port, cfg.host, () => {
   console.log(`[opc] 天枢 Tianshu 已启动：${cfg.publicOrigin}（监听 ${cfg.host}:${cfg.port}，数据 ${cfg.dbPath}）`);
   console.log(`[opc] Agent-Reach：${radar.reach.enabled ? `已启用（${radar.reach.bin}）` : '未启用'}`);
   console.log(`[opc] 产品顾问：${pm.skills.length ? `已加载 ${pm.skills.length} 个 pm-skills（${pmSkillsDir}）` : `未找到 pm-skills（${pmSkillsDir}），运行 scripts/setup-pm-skills.sh`}`);
+  const nMethods = countMethods(marketingMethods);
+  console.log(`[opc] 运营文案方法：${nMethods ? `已加载 marketingskills ${nMethods} 段（${marketingDir}）` : `未找到 marketingskills（${marketingDir}），运行 scripts/setup-marketingskills.sh`}`);
   console.log(`[opc] 模型：${radar.llm.enabled ? `DeepSeek ${cfg.llm.model}` : '未配置 DEEPSEEK_API_KEY，分析/翻译不可用'}；每 ${cfg.fetchIntervalMin} 分钟采集一次`);
   radar.startSchedule();
   keeper.start();

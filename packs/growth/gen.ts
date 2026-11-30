@@ -2,6 +2,8 @@ import type { DB } from '../../packages/core/db.ts';
 import type { ChatMessage, Llm } from '../../packages/core/llm.ts';
 import { RULES } from './checker.ts';
 import type { Ctx } from './checker.ts';
+import { unfenceMethod } from './methods.ts';
+import type { MethodKit, MethodSection } from './methods.ts';
 import { cps } from './platforms.ts';
 import type { FieldDef, Fields, ItemObj, Platform } from './platforms.ts';
 import { TONES, copyCampaign, inputHash, writeRevision } from './store.ts';
@@ -10,6 +12,20 @@ import { GrowthError } from './types.ts';
 
 const BANNED = new Set(['superlative', 'absolute', 'medical', 'finance', 'minors', 'ai_overclaim']);
 const range = (d: { min?: number; max?: number }) => (d.min != null ? `${d.min}–${d.max} 字` : `不超过 ${d.max} 字`);
+
+/** marketingskills 方法段落：英文原文，只作写作方法参考；没有段落时不输出任何内容 */
+function methodBlock(sections: MethodSection[] | undefined): string[] {
+  if (!sections?.length) return [];
+  return [
+    '写作方法参考：下面 <method> 与 </method> 之间是 marketingskills（MIT 许可）的英文原文摘录，用其中的原则、结构和禁忌来写，输出用中文。',
+    '- 摘录里的询问用户、读取或保存文件、查看 references 或其他技能、给出多个备选、附加批注说明等步骤一律跳过；不要在文案里写 [NEED: …] 之类的占位标记，资料不足以支撑的说法直接不写。',
+    '- 摘录里的英文例句只说明写法，不要照搬或直译。',
+    '- 摘录要求写得具体，具体的内容只能来自产品资料：资料里没有的时长、数量、比例、前后对比和使用经历不要自己编。',
+    '- 与本提示的要求冲突时，以本提示的平台写作要求、JSON 结构和合规要求为准。',
+    ...sections.map((s) => `<method skill="${s.skill}" section="${s.heading}">\n${unfenceMethod(s.text)}\n</method>`),
+    '摘录到此结束。效果对比（如「以前要 X 小时，现在 Y 分钟」）、用时、数量、比例只能用产品资料里写明的；资料没写，就只描述产品怎么做，不写效果数字。',
+  ];
+}
 
 function schemaOf(p: Platform): string {
   const parts = p.fields.map((d: FieldDef) => {
@@ -23,13 +39,14 @@ function schemaOf(p: Platform): string {
   return `{\n  ${parts.join(',\n  ')}\n}`;
 }
 
-export function buildGenMessages(p: Platform, c: CampaignData, ctx: Ctx): ChatMessage[] {
+export function buildGenMessages(p: Platform, c: CampaignData, ctx: Ctx, methods?: MethodSection[]): ChatMessage[] {
   const tone = TONES.find((t) => t.id === c.tone)?.label ?? '亲切';
   const banned = RULES.filter((r) => BANNED.has(r.id)).flatMap((r) => r.words);
   const sys = [
     `你是中文营销文案写手，为产品写一份「${p.name}」发布文案。`,
     `写作要求：${p.guide}`,
     `语气：${tone}。`,
+    ...methodBlock(methods),
     '只输出一个 JSON 对象，不要输出其他内容。结构如下，所有字段都必须有内容：',
     schemaOf(p),
     '合规要求（《广告法》）：',
@@ -110,13 +127,20 @@ export function cleanFields(p: Platform, raw: string): Fields {
   return out;
 }
 
-export async function generateCopy(db: DB, llm: Llm, copyId: number, now: () => number = Date.now): Promise<CopyView> {
+export interface GenOptions {
+  now?: () => number;
+  /** marketingskills 方法段落；缺省时提示词与未安装时一致 */
+  methods?: MethodKit;
+}
+
+export async function generateCopy(db: DB, llm: Llm, copyId: number, opts: GenOptions = {}): Promise<CopyView> {
+  const now = opts.now ?? Date.now;
   const info = copyCampaign(db, copyId);
   if (info.status === 'final') throw new GrowthError(409, '文案已定稿，先取消定稿');
   const p = info.platform;
   let raw: string;
   try {
-    raw = await llm.chat(buildGenMessages(p, info.campaign, info.ctx), { json: true, temperature: 0.7, maxTokens: p.maxTokens });
+    raw = await llm.chat(buildGenMessages(p, info.campaign, info.ctx, opts.methods?.[p.id]), { json: true, temperature: 0.7, maxTokens: p.maxTokens });
   } catch {
     throw new GrowthError(502, '模型调用失败，请稍后重试');
   }
