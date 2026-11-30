@@ -256,7 +256,8 @@ test('cleanup：删除超过 24 小时未关联的附件和无主文件，保留
 });
 
 test('create：docx 在 worker 中提取；构造的未闭合标签超时后为 error，不卡主线程', async () => {
-  const { store, done } = setupStore(describeLlm(), undefined, 300);
+  // 正常的小 docx 在 worker 里也要几百毫秒（启动 worker、加载模块，2 核机器上实测 330–590ms），限时留足余量；构造的未闭合标签 60 秒都提取不完
+  const { store, done } = setupStore(describeLlm(), undefined, 3000);
   const ok = put(store, '纪要.docx', buildZip({ 'word/document.xml': '<w:document><w:body><w:p><w:r><w:t>用户最在意交付速度</w:t></w:r></w:p></w:body></w:document>' }));
   const bad = put(store, '炸弹.docx', buildZip({ 'word/document.xml': '<w:p>'.repeat(200000) }));
   let ticks = 0;
