@@ -837,7 +837,8 @@ function renderMarkdown(content, refList = [], opts = {}) {
 }
 
 // ---------------- 信息源 ----------------
-const srcState = { list: [], query: '', editing: null, profiles: [], active: '', general: null, showOthers: false };
+/** pane：'' 是当前身份的信息源；'general' 是全部通用源；'general:<大类>' 是某个通用大类 */
+const srcState = { list: [], query: '', editing: null, profiles: [], active: '', general: null, showOthers: false, pane: '' };
 
 /** 通用源（政策 / 楼市 / 财经股票）：按 profiles.json 里的分组列出，每组一次，没归组的放到「其它」 */
 function generalGroups(rows) {
@@ -854,19 +855,41 @@ function generalGroups(rows) {
   return out.filter((g) => g.list.length);
 }
 
+/** 信息源页分两行：「我的身份」各身份，「通用」全部通用 + 各大类；两行同级，点哪个就只列哪部分的信息源 */
 function renderProfiles() {
+  const inGeneral = srcState.pane !== '';
   const cur = srcState.profiles.find((p) => p.id === srcState.active);
+  const g = srcState.general;
+  const idChip = (p) => {
+    const active = p.id === srcState.active;
+    const on = active && !inGeneral;
+    return h('button', {
+      type: 'button',
+      class: `chip${on ? ' on' : ''}${active && inGeneral ? ' cur' : ''}`,
+      title: `${p.who}\n关注点：${p.focus.join('、')}${active ? '\n（当前身份）' : ''}`,
+      'aria-pressed': on ? 'true' : 'false',
+      text: `${p.name}（${p.count}）`,
+      onclick: () => (active ? showSrcPane('') : switchProfile(p)),
+    });
+  };
+  const genChip = (pane, text) =>
+    h('button', { type: 'button', class: `chip gen${srcState.pane === pane ? ' on' : ''}`, 'aria-pressed': srcState.pane === pane ? 'true' : 'false', text, onclick: () => showSrcPane(pane) });
   const nodes = [
-    h('span', { class: 'muted', text: '我的身份' }),
-    h(
-      'div',
-      { class: 'chips' },
-      srcState.profiles.map((p) =>
-        h('button', { type: 'button', class: `chip${p.id === srcState.active ? ' on' : ''}`, title: `${p.who}\n关注点：${p.focus.join('、')}`, 'aria-pressed': p.id === srcState.active ? 'true' : 'false', text: `${p.name}（${p.count}）`, onclick: () => switchProfile(p) }),
-      ),
-    ),
+    h('div', { class: 'profile-row' }, h('span', { class: 'muted row-label', text: '我的身份' }), h('div', { class: 'chips' }, srcState.profiles.map(idChip))),
   ];
-  if (cur) {
+  if (g) {
+    nodes.push(
+      h(
+        'div',
+        { class: 'profile-row gen-row', role: 'group', 'aria-label': g.name },
+        h('span', { class: 'gen-label row-label', text: g.name }),
+        h('div', { class: 'chips' }, genChip('general', `全部${g.name}（${g.count}）`), ...g.categories.map((c) => genChip(`general:${c.label}`, `${c.label}（${(c.sourceIds ?? []).length}）`))),
+      ),
+    );
+  }
+  if (inGeneral && g) {
+    nodes.push(h('div', { class: 'profile-info' }, h('div', { text: `${g.name} · 所有身份共用` }), h('div', { class: 'muted', text: g.why })));
+  } else if (cur) {
     nodes.push(
       h(
         'div',
@@ -875,13 +898,18 @@ function renderProfiles() {
         h('div', { text: `关注点：${cur.focus.join('、')}` }),
         h('div', { class: 'muted', text: `为什么是这些源：${cur.why}` }),
         h('div', { class: 'muted', text: `共 ${cur.count} 个内置信息源、${cur.topicCount} 个主题（按钮上的数字是信息源数量）` }),
-        srcState.general
-          ? h('div', { class: 'muted', text: `另有 ${srcState.general.count} 个通用信息源（${srcState.general.categories.map((c) => c.label).join('、')}），不属于任何身份，在下面的「通用」里单独配置` })
-          : null,
       ),
     );
   }
   $('profile-bar').replaceChildren(...nodes);
+}
+
+function showSrcPane(pane) {
+  srcState.pane = pane;
+  srcState.showOthers = false;
+  srcState.editing = null;
+  renderProfiles();
+  renderSources();
 }
 
 /** 切换身份后重新取主题与关注：主题栏、「我的关注」都只保留当前身份的范围 */
@@ -923,6 +951,7 @@ async function switchProfile(p) {
     const r = await api('/api/profiles/activate', { method: 'POST', body: { id: p.id } });
     toast(`已切换为「${r.name}」，启用 ${r.enabled} 个信息源${r.kept ? `，保留 ${r.kept} 个通用信息源` : ''}；下一轮采集（每小时）或点「刷新」后出现新内容`);
     srcState.showOthers = false;
+    srcState.pane = '';
     await Promise.all([loadProfiles(), loadSources()]);
     await reloadScope();
   } catch (e) {
@@ -1014,16 +1043,37 @@ function sourceRow(s) {
   );
 }
 
+/** 通用视图：全部通用源按大类分组，或只列某个大类 */
+function renderGeneralSources(general) {
+  const g = srcState.general;
+  const cat = srcState.pane.startsWith('general:') ? srcState.pane.slice('general:'.length) : '';
+  const groups = generalGroups(general).filter((x) => !cat || x.label === cat);
+  const rows = groups.flatMap((x) => x.list);
+  const on = (l) => l.filter((s) => s.enabled).length;
+  const summary = cat ? `${cat} ${rows.length} 个信息源，已启用 ${on(rows)} 个` : `${g?.name ?? '通用'}共 ${general.length} 个信息源，已启用 ${on(general)} 个`;
+  const nodes = [h('div', { class: 'muted src-summary' }, summary)];
+  if (!rows.length) nodes.push(h('p', { class: 'empty', text: '这里还没有信息源。' }));
+  for (const x of groups) {
+    if (!cat) nodes.push(h('div', { class: 'grp-title sub', text: x.label }));
+    for (const s of x.list) nodes.push(sourceRow(s));
+  }
+  $('sources').replaceChildren(...nodes);
+}
+
 function renderSources() {
   const q = srcState.query.trim();
-  // 通用源（政策 / 楼市 / 财经股票）不属于任何身份，单独成块；身份块只显示当前身份的源与自定义源
+  // 自己添加的源不属于通用，通用视图下不显示添加表单
+  $('add-source').hidden = srcState.pane !== '';
+  // 通用源（政策 / 楼市 / 财经股票）不属于任何身份，在「通用」那一行单独查看；身份视图只显示当前身份的源与自定义源
   const general = srcState.list.filter((s) => s.general);
+  if (!q && srcState.pane) return renderGeneralSources(general);
   const own = srcState.list.filter((s) => !s.general);
   const mine = own.filter((s) => s.in_profile !== false || s.enabled);
   const others = own.filter((s) => !mine.includes(s));
   const pool = q || srcState.showOthers ? own : mine;
   const shown = pool.filter((s) => srcMatches(s, q));
-  const shownGeneral = general.filter((s) => srcMatches(s, q));
+  // 搜索时在全部信息源里找，包括通用源
+  const shownGeneral = q ? general.filter((s) => srcMatches(s, q)) : [];
   const cur = srcState.profiles.find((p) => p.id === srcState.active);
   const byGrp = new Map();
   for (const s of shown) {
@@ -1048,14 +1098,10 @@ function renderSources() {
     nodes.push(h('div', { class: 'grp-title', text: state.meta.groups[grp] ?? grp }));
     for (const s of list) nodes.push(sourceRow(s));
   }
-  // 通用大类：所有身份共用，切换身份不改这里的启用状态
+  // 搜索结果里的通用源：所有身份共用，切换身份不改这里的启用状态
   const g = srcState.general;
   if (g && shownGeneral.length) {
-    nodes.push(
-      h('div', { class: 'grp-title general' }, `${g.name} · 所有身份共用`),
-      h('p', { class: 'muted src-note', text: g.why }),
-      h('p', { class: 'muted src-summary', text: `${g.name}共 ${general.length} 个信息源，已启用 ${general.filter((s) => s.enabled).length} 个` }),
-    );
+    nodes.push(h('div', { class: 'grp-title general' }, `${g.name} · 所有身份共用`));
     for (const cat of generalGroups(shownGeneral)) {
       nodes.push(h('div', { class: 'grp-title sub', text: cat.label }));
       for (const s of cat.list) nodes.push(sourceRow(s));
@@ -2202,6 +2248,7 @@ function renderMemTabs() {
   const tabs = [
     ['mem', '记忆', 0],
     ['skills', '技能', n + pend],
+    ['settings', '设置', 0],
   ];
   $('mem-tabs').replaceChildren(
     ...tabs.map(([k, label, badge]) =>
@@ -2220,8 +2267,47 @@ function showMemTab(k) {
   renderMemTabs();
   $('mem-main').hidden = k !== 'mem';
   $('mem-skills').hidden = k !== 'skills';
+  $('mem-settings').hidden = k !== 'settings';
   if (k === 'skills') sk.load();
   else sk.hide();
+  if (k === 'settings') loadSettings();
+}
+
+/** 设置：目前只有「情报自动存入知识库」，默认关闭；切换即保存，失败时恢复 */
+async function loadSettings() {
+  try {
+    const { settings } = await api('/api/settings');
+    renderSettings(settings);
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+function renderSettings(s) {
+  const box = h('input', { type: 'checkbox', checked: s.kbFeed ? true : null });
+  box.checked = !!s.kbFeed;
+  box.addEventListener('change', async () => {
+    const on = box.checked;
+    box.disabled = true;
+    try {
+      const r = await api('/api/settings', { method: 'PUT', body: { kbFeed: on } });
+      box.checked = r.settings.kbFeed;
+      toast(r.settings.kbFeed ? '已开启：下一轮采集后开始存入知识库' : '已关闭：不再把情报存入知识库');
+    } catch (e) {
+      box.checked = !on;
+      toast(e.message);
+    } finally {
+      box.disabled = false;
+    }
+  });
+  $('mem-settings').replaceChildren(
+    h('div', { class: 'grp-title', text: '情报 → 知识库' }),
+    h('label', { class: 'check setting-row' }, box, ' 情报自动存入知识库'),
+    h('p', {
+      class: 'muted mem-intro',
+      text: '开启后，每轮采集后把昨天的重要资讯汇成一份「情报日报」，并把与你相关的重要资讯单独存进知识库的「情报」目录（每天最多 10 份），再由 Wiki 编入。默认关闭。关闭后不再新增，已经存入的不受影响：可以在知识库「情报」目录里删除，或用情报的「清理…」连同条目一起删除。',
+    }),
+  );
 }
 
 function renderMemory(keepEditors = false) {
@@ -2405,6 +2491,7 @@ function show(view, opts = {}) {
   if (view === 'memory') {
     loadMemory();
     if (mem.tab === 'skills') sk.load();
+    if (mem.tab === 'settings') loadSettings();
   } else sk.hide();
   if (view === 'compliance' && !opts.skipLoad) cp.load();
   if (view === 'growth' && !opts.skipLoad) gr.load();

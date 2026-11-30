@@ -35,6 +35,7 @@ import { defaultSkillsDir, loadPmSkills } from '../../packs/pm/skills.ts';
 import { ProtoRunner } from '../../packs/proto/runner.ts';
 import { getVersion as getProtoVersion, recover as recoverProtos } from '../../packs/proto/store.ts';
 import { getInterests, setInterests } from '../../packs/radar/prefs.ts';
+import { kbFeedEnabled, setKbFeed } from '../../packs/radar/feed.ts';
 import { PurgeInputError, parsePurgeBody, parseRegenBody, purgeItems } from '../../packs/radar/purge.ts';
 import { getItem, listItems, stats } from '../../packs/radar/query.ts';
 import { Radar } from '../../packs/radar/service.ts';
@@ -287,6 +288,14 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       if (e instanceof UserPrefsError) throw new HttpError(400, e.message);
       throw e;
     }
+  }
+
+  // 「我的 → 设置」：情报自动存入知识库（默认关闭）
+  if (p === '/api/settings' && method === 'GET') return sendJson(res, 200, { settings: { kbFeed: kbFeedEnabled(db) } });
+  if (p === '/api/settings' && method === 'PUT') {
+    const body = await readJson(req, 1024);
+    if (typeof body.kbFeed !== 'boolean') throw new HttpError(400, 'kbFeed 只能是 true 或 false');
+    return sendJson(res, 200, { settings: { kbFeed: setKbFeed(db, body.kbFeed) } });
   }
 
   if (p === '/api/status' && method === 'GET') {

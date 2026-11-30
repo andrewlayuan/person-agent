@@ -1047,7 +1047,7 @@ const skCard = (id) => find(skBody(), (el) => cls('sk-card')(el) && el.attrs['da
 const skBtn = (id, t) => byText(skCard(id), 'BUTTON', t)[0];
 const lastCall = (method, url) => calls.filter((c) => c.method === method && c.url === url).at(-1);
 await ctx.loadMemory();
-assert.deepEqual(memTabBtns().map((b) => b.textContent), ['记忆', '技能2'], '技能标签带待处理数（候选 + 新版）');
+assert.deepEqual(memTabBtns().map((b) => b.textContent), ['记忆', '技能2', '设置'], '技能标签带待处理数（候选 + 新版）；另有「设置」');
 assert.equal($('mem-main').hidden, false);
 assert.equal($('mem-skills').hidden, true);
 await memTabBtns()[1].fire('click');
@@ -1073,6 +1073,50 @@ await skBtn(3, '重新启用').fire('click');
 await tick();
 assert.deepEqual(lastCall('POST', '/api/memory/skills/3/status').body, { status: 'active' });
 console.log('✓ 技能标签：分组、卡片、采纳 / 停用 / 重新启用');
+
+// 设置标签：情报自动存入知识库，默认关闭，切换即保存，失败时恢复
+{
+  let kbFeed = false;
+  let failPut = false;
+  routes['GET /api/settings'] = () => ({ settings: { kbFeed } });
+  routes['PUT /api/settings'] = (b) => {
+    if (failPut) throw new Error('保存失败');
+    kbFeed = b.kbFeed;
+    return { settings: { kbFeed } };
+  };
+  const setBox = () => find($('mem-settings'), (el) => el.tagName === 'INPUT' && el.attrs.type === 'checkbox')[0];
+  assert.equal($('mem-settings').hidden, true, '默认不显示设置');
+  await memTabBtns()[2].fire('click');
+  await tick();
+  assert.equal($('mem-settings').hidden, false);
+  assert.equal($('mem-main').hidden, true);
+  assert.equal($('mem-skills').hidden, true);
+  assert.ok(lastCall('GET', '/api/settings'), '切到设置时读取');
+  assert.match($('mem-settings').textContent, /情报自动存入知识库/);
+  assert.match($('mem-settings').textContent, /已经存入的不受影响/);
+  assert.equal(setBox().checked, false, '默认关闭');
+  setBox().checked = true;
+  await setBox().fire('change');
+  await tick();
+  assert.deepEqual(lastCall('PUT', '/api/settings').body, { kbFeed: true });
+  assert.match($('toast').textContent, /已开启/);
+  failPut = true;
+  setBox().checked = false;
+  await setBox().fire('change');
+  await tick();
+  assert.equal(setBox().checked, true, '保存失败时恢复原状态');
+  assert.match($('toast').textContent, /保存失败/);
+  failPut = false;
+  setBox().checked = false;
+  await setBox().fire('change');
+  await tick();
+  assert.equal(kbFeed, false);
+  assert.match($('toast').textContent, /已关闭/);
+  await memTabBtns()[1].fire('click');
+  await tick();
+  assert.equal($('mem-settings').hidden, true);
+  console.log('✓ 设置标签：情报自动存入知识库开关');
+}
 
 // 有新版可参考：对比、采用、忽略
 assert.match(skCard(2).textContent, /有新版可参考/);
@@ -2378,30 +2422,56 @@ console.log('✓ 主题内小结与趋势：自动取数、来源折叠、手动
   const names = () => walk($('sources')).filter((e) => e.className === 'name').map((e) => e.textContent);
 
   await goIntel('信息源');
-  const chips = () => btns($('profile-bar'));
+  const chips = () => btns($('profile-bar')).filter((b) => !b.className.includes('gen'));
+  const genChips = () => btns($('profile-bar')).filter((b) => b.className.includes('gen'));
   assert.deepEqual(chips().map((b) => b.textContent), ['技术从业者（96）', '产品 / 设计（19）', '金融从业者（15）']);
   assert.ok(chips()[0].className.includes('on') && chips()[0].attrs['aria-pressed'] === 'true');
   assert.ok(!chips()[1].className.includes('on'));
   assert.match($('profile-bar').textContent, /适用：AI 工程师、程序员/);
   assert.match($('profile-bar').textContent, /关注点：大模型与 Agent、工程效率/);
   assert.match($('profile-bar').textContent, /为什么是这些源：官方博客和版本发布是第一手信息/);
-  // 默认只显示当前身份的源（含自定义源与手动启用的其它源）；其它身份的折叠，可展开 / 收起
-  assert.equal(names().length, 8, '身份的 4 个 + 通用的 4 个');
+  // 通用和身份同级，单独一行：全部通用 + 各通用大类，按钮上是信息源数
+  assert.deepEqual(genChips().map((b) => b.textContent), ['全部通用（4）', '政策（2）', '楼市（1）', '财经股票（1）']);
+  assert.ok(genChips().every((b) => !b.className.includes(' on')));
+  assert.equal(find($('profile-bar'), (e) => (e.className ?? '').split(' ').includes('gen-label')).map((e) => e.textContent).join(), '通用', '通用行带「通用」标签');
+  // 默认只显示当前身份的源（含自定义源与手动启用的其它源）；通用源不混在下面
+  assert.equal(names().length, 4, '只有身份的 4 个');
+  assert.ok(!names().includes('政策源'), '通用源不在身份列表里');
+  assert.ok(!/所有身份共用/.test($('sources').textContent));
   assert.ok(!names().includes('Delta Other'), '其它身份且未启用的源默认不显示');
   assert.ok(names().includes('Echo Manual') && names().includes('我的源'), '手动启用的与自定义源保留');
   assert.match($('sources').textContent, /「技术从业者」的 4 个信息源，已启用 4 个/);
-  // 通用大类：单独成块，按 政策 / 楼市 / 财经股票 分组，不计入身份的源数量
-  assert.match($('sources').textContent, /通用 · 所有身份共用/);
-  assert.match($('sources').textContent, /政策、楼市、财经股票独立于职业身份/);
+  assert.equal($('add-source').hidden, false);
+  // 点「全部通用」：只显示通用源，按 政策 / 楼市 / 财经股票 分组；当前身份仍有标记，但不算选中
+  const a00 = n('/api/profiles/activate');
+  await genChips()[0].fire('click');
+  assert.ok(genChips()[0].className.includes('on') && genChips()[0].attrs['aria-pressed'] === 'true');
+  assert.ok(!chips()[0].className.includes(' on') && chips()[0].className.includes('cur'), '当前身份改为「当前」标记');
+  assert.match($('profile-bar').textContent, /通用 · 所有身份共用/);
+  assert.match($('profile-bar').textContent, /政策、楼市、财经股票独立于职业身份/);
+  assert.ok(!/适用：AI 工程师/.test($('profile-bar').textContent), '不再显示身份说明');
   assert.match($('sources').textContent, /通用共 4 个信息源，已启用 3 个/);
   const subTitles = () => find($('sources'), (e) => e.className === 'grp-title sub').map((e) => e.textContent);
   assert.deepEqual(subTitles(), ['政策', '楼市', '财经股票']);
-  assert.ok(names().indexOf('政策源') > names().indexOf('我的源'), '通用块排在身份的信息源之后');
-  assert.ok(names().includes('楼市源') && names().includes('财经源'));
+  assert.deepEqual(names(), ['政策源', '美国政策源', '楼市源', '财经源']);
+  assert.equal($('add-source').hidden, true, '通用下不显示添加表单（自己添加的源不属于通用）');
+  assert.ok(!btns($('sources')).some((b) => /其它身份的信息源/.test(b.textContent)));
   const stockRow = find($('sources'), (e) => e.className === 'src').find((e) => e.textContent.includes('财经源'));
   await find(stockRow, (e) => e.tagName === 'INPUT')[0].fire('change', { target: { checked: true } });
   await tick();
   assert.equal(calls.filter((c) => c.url === '/api/sources/g-stock/toggle').at(-1).body.enabled, true, '通用源可以单独启用');
+  // 单个大类
+  await genChips()[2].fire('click');
+  assert.deepEqual(names(), ['楼市源']);
+  assert.match($('sources').textContent, /楼市 1 个信息源，已启用 1 个/);
+  assert.deepEqual(subTitles(), []);
+  // 点当前身份：回到身份列表，不发切换请求
+  await chips()[0].fire('click');
+  await tick();
+  assert.equal(n('/api/profiles/activate'), a00);
+  assert.ok(chips()[0].className.includes('on'));
+  assert.equal(names().length, 4);
+  assert.equal($('add-source').hidden, false);
   const toggleOthers = () => btns($('sources')).find((b) => /其它身份的信息源/.test(b.textContent));
   assert.equal(toggleOthers().textContent, '显示其它身份的信息源（1）');
   await toggleOthers().fire('click');
@@ -2446,7 +2516,10 @@ console.log('✓ 主题内小结与趋势：自动取数、来源折叠、手动
   assert.match($('sources').textContent, /没有匹配的信息源/);
   q.value = '';
   await q.fire('input');
-  assert.deepEqual(names(), ['Alpha Blog', 'Echo Manual', 'Beta News', '我的源', '政策源', '美国政策源', '楼市源', '财经源']);
+  assert.deepEqual(names(), ['Alpha Blog', 'Echo Manual', 'Beta News', '我的源']);
+  q.value = '楼市';
+  await q.fire('input');
+  assert.deepEqual(names(), ['楼市源'], '搜索也能找到通用源');
   q.value = 'delta';
   await q.fire('input');
   assert.deepEqual(names(), ['Delta Other'], '搜索能找到其它身份的源');

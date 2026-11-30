@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { openDb } from '../../packages/core/db.ts';
 import type { DB } from '../../packages/core/db.ts';
 import { syncSources } from './collect.ts';
-import { FEED_LIMITS, feedWiki } from './feed.ts';
+import { FEED_LIMITS, feedWiki, kbFeedEnabled, setKbFeed } from './feed.ts';
 
 const HOUR = 3600 * 1000;
 // 固定「现在」为本地 2026-11-25 10:00，昨天即 2026-11-24
@@ -17,6 +17,7 @@ function tmpDb(): { db: DB; done: () => void } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opc-feed-'));
   const db = openDb(path.join(dir, 't.db'));
   syncSources(db);
+  setKbFeed(db, true);
   return { db, done: () => (db.close(), fs.rmSync(dir, { recursive: true, force: true })) };
 }
 
@@ -145,4 +146,23 @@ test('日报正文：标题与摘要里的方括号、尖括号和换行被清�
   assert.ok(!body.includes('<img') && !body.includes('](javascript'));
   assert.equal(body.split('\n').filter((l) => /^# /.test(l)).length, 1, '只有日报自己的一级标题');
   done();
+});
+
+test('开关：默认关闭，关闭时既不生成日报也不存单条，也不留处理记录；打开后照常入库', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opc-feed-'));
+  const db = openDb(path.join(dir, 't.db'));
+  syncSources(db);
+  for (let i = 0; i < 4; i++) add(db, { pub: at(24, 9 + i), imp: 4, rel: 3 });
+  assert.equal(kbFeedEnabled(db), false, '默认关闭');
+  assert.equal(feedWiki(db, NOW), 0);
+  assert.equal(docs(db).length, 0);
+  assert.equal((db.prepare('SELECT count(*) AS n FROM radar_wiki_feed').get() as { n: number }).n, 0, '关闭时不记录，打开后还能补上');
+  assert.equal(setKbFeed(db, true), true);
+  assert.equal(kbFeedEnabled(db), true);
+  assert.ok(feedWiki(db, NOW) > 0, '打开后照常入库');
+  assert.equal(setKbFeed(db, false), false);
+  add(db, { pub: NOW - HOUR, imp: 5, rel: 3 });
+  assert.equal(feedWiki(db, NOW + HOUR), 0, '再关闭后不再新增');
+  db.close();
+  fs.rmSync(dir, { recursive: true, force: true });
 });

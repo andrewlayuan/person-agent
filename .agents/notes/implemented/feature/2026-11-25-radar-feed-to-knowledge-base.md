@@ -1,4 +1,4 @@
-# Agent Note: 情报自动入知识库——每日日报加相关资讯，每天最多 10 份
+# Agent Note: 情报自动入知识库——默认关闭，打开后每日日报加相关资讯，每天最多 10 份
 
 Status: implemented
 
@@ -8,7 +8,9 @@ Status: implemented
 
 ## 决策
 
-每轮采集结束后（且配置了模型时），`feedWiki`（`packs/radar/feed.ts`）把两类内容存成知识库条目，再由 Wiki 后台队列照常扫描、摄入：
+**默认关闭。** 由「我的 → 设置」里的「情报自动存入知识库」开关控制（`prefs` 表 `radar_kb_feed`，`'true'` 为开；接口 `GET/PUT /api/settings` 的 `kbFeed`）。关闭时 `feedWiki` 直接返回，不建资料也不写 `radar_wiki_feed`，重新打开后只按当时的窗口补（单条最近 48 小时、日报只看昨天）。关闭不删除已存入的资料。
+
+开关打开、每轮采集结束后（且配置了模型时），`feedWiki`（`packs/radar/feed.ts`）把两类内容存成知识库条目，再由 Wiki 后台队列照常扫描、摄入：
 
 1. **情报日报**：每天一份，标题「情报日报 YYYY-MM-DD」，类型为笔记（`kind: 'note'`）。取昨天（服务器本地时间）发布、已分析、未被归并、重要度 ≥ 3 的条目，按重要度和时间排序，最多 30 条；按第一个主题分组写成 Markdown，每行带来源、重要度、摘要、「另有 N 个来源」和原文链接。日报由代码拼装，不调用模型。本地时间 2 点之后才生成，给前一晚发布的条目留出分析时间；少于 3 条不生成。
 2. **与你相关的资讯**：最近 48 小时内、相关度 ≥ 2 且重要度 ≥ 3、未被归并的条目，按相关度、重要度、时间排序，存成知识库的「资讯」条目（`kind: 'item'`，只记来源 `item_id`，正文随情报条目更新）。
@@ -23,6 +25,10 @@ Status: implemented
 
 **把情报逐条、不设上限地存入知识库。** `feed.ts` 文件头注释写明这里的取舍：让 Wiki 知识图谱持续吸收情报，但把模型调用控制在每天 10 份资料以内。因此大部分资讯只以日报中的一行出现，单独入库的只有与用户相关且重要的少数几条；日报本身也不额外调用模型。
 
+**默认开启、不给开关（最初的做法）。** 2026-11-30 用户反馈情报质量太差，不能影响知识库内容，要求加开关、放在「我的」的设置里、默认关闭。线上当时「情报」目录里每天约 9 条自动存入的资讯，清理情报时还因为它们在知识库里而删不掉（见[清理情报与重新生成今日](2026-11-25-purge-and-regenerate-today.md)）。
+
+**关闭期间也记录处理过的条目，打开后不补。** 没有采用：关闭时不写 `radar_wiki_feed`，打开后用户能马上看到最近的结果；补的范围本来就受 48 小时窗口和每天 10 份上限约束。
+
 ## 影响
 
 收益：Wiki 每天能看到一份按主题汇总的行业动态，以及和用户项目直接相关的几条资讯；Wiki 侧的额外摄入固定在每天 10 份以内。用户在知识库里删掉的日报或资讯不会被再次塞回来。
@@ -33,6 +39,7 @@ Status: implemented
 - 没有配置模型时整个步骤不运行（它在 `runCycle` 的模型分支里）。
 - 日期和"今天"按服务器本地时区计算。
 - 想重新入库被删掉的条目，只能手动在资讯详情里「存入知识库」，或删掉 `radar_wiki_feed` 中对应的行。
+- 默认关闭，新装或升级后 Wiki 看不到情报，要用户自己去「我的 → 设置」打开。
 - 入库后 Wiki 摄入仍要消耗 Wiki 自己的每日调用额度。
 - 清理情报默认会把自动入库的单条资讯连同这份知识库资料一起删除（`radar_wiki_feed` 的记录保留，不会重新入库），见[清理情报与重新生成今日](2026-11-25-purge-and-regenerate-today.md)。
 
@@ -40,5 +47,5 @@ Status: implemented
 
 - 提交：`e158042`
 - README：「知识库 Wiki」一节的「情报自动入库」
-- 代码：[packs/radar/feed.ts](../../../../packs/radar/feed.ts)（`FEED_LIMITS`、`feedWiki`、`digestMarkdown`）、[packs/radar/service.ts](../../../../packs/radar/service.ts)（调用位置）、[packages/core/db.ts](../../../../packages/core/db.ts)（迁移 17 `radar_wiki_feed`）、[packs/radar/feed.test.ts](../../../../packs/radar/feed.test.ts)
+- 代码：[packs/radar/feed.ts](../../../../packs/radar/feed.ts)（`FEED_LIMITS`、`feedWiki`、`digestMarkdown`、`kbFeedEnabled`、`setKbFeed`）、[packs/radar/service.ts](../../../../packs/radar/service.ts)（调用位置）、[packages/core/db.ts](../../../../packages/core/db.ts)（迁移 17 `radar_wiki_feed`）、[packs/radar/feed.test.ts](../../../../packs/radar/feed.test.ts)
 - 相关记录：[同一事件的多条报道归并为一条](2026-11-25-event-merge.md)

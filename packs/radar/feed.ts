@@ -2,6 +2,7 @@
 // 1) 每天一份「情报日报」：昨天重要度 ≥3 的资讯（同一事件已归并），按主题汇总成一份笔记，不额外调用模型；
 // 2) 与你相关（relevance ≥2）且重要度 ≥3 的资讯，每天最多再单独存入一部分。
 // 入库后由 Wiki 后台队列照常扫描、摄入；两类加起来每天最多 dailyDocs 份。
+// 整个机制由「我的 → 设置」里的开关控制，默认关闭。
 import type { DB } from '../../packages/core/db.ts';
 import { createDoc } from '../kb/docs.ts';
 import { createFolder } from '../kb/folders.ts';
@@ -19,6 +20,22 @@ export const FEED_LIMITS = {
   itemWindowHours: 48,
 };
 const FOLDER = '情报';
+/** 「我的 → 设置」里的开关，存在 prefs 表；默认关闭：情报质量不稳定时不让它混进知识库 */
+const SETTING = 'radar_kb_feed';
+
+export function kbFeedEnabled(db: DB): boolean {
+  const r = db.prepare('SELECT value FROM prefs WHERE key = ?').get(SETTING) as { value: string } | undefined;
+  return r?.value === 'true';
+}
+
+export function setKbFeed(db: DB, on: boolean): boolean {
+  db.prepare('INSERT INTO prefs(key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at').run(
+    SETTING,
+    on ? 'true' : 'false',
+    Date.now(),
+  );
+  return on;
+}
 
 const startOfDay = (t: number): number => {
   const d = new Date(t);
@@ -137,8 +154,9 @@ function feedRelevant(db: DB, now: number, room: number): number {
   return n;
 }
 
-/** 每轮采集后调用：生成昨天的日报、补存与你相关的资讯；返回本次新入库的资料数 */
+/** 每轮采集后调用：生成昨天的日报、补存与你相关的资讯；返回本次新入库的资料数。开关关闭时什么都不做，也不留处理记录 */
 export function feedWiki(db: DB, now: number = Date.now()): number {
+  if (!kbFeedEnabled(db)) return 0;
   let n = 0;
   if (fedToday(db, now) < FEED_LIMITS.dailyDocs && feedDigest(db, now) != null) n++;
   n += feedRelevant(db, now, FEED_LIMITS.dailyDocs - fedToday(db, now));
