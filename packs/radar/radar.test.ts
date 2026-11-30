@@ -19,7 +19,7 @@ test('标题相似度识别转载', () => {
   assert.ok(titleSimilarity(normTitle('Mem0 adds graph memory'), normTitle('Pipecat 1.0 released')) < 0.2);
 });
 
-test('主题匹配：短词按整词；技术身份的六个主题与四个通用主题都能命中', () => {
+test('主题匹配：短词按整词；技术身份的六个主题与五个通用主题都能命中', () => {
   const m = new TopicMatcher(loadTopics());
   assert.ok(m.match('A new RAG pipeline with rerankers').includes('agent'));
   assert.ok(!m.match('Paragraph about storage').includes('agent'));
@@ -33,6 +33,11 @@ test('主题匹配：短词按整词；技术身份的六个主题与四个通�
   assert.ok(m.match('中国人民银行有关部门负责人就《人民币存贷款利率管理规定》答记者问').includes('gen-cn-policy'));
   assert.ok(m.match('国务院常务会议部署新一轮政策').includes('gen-cn-policy'));
   assert.ok(m.match('Trump signs executive order on tariffs').includes('gen-us-policy'));
+  assert.ok(m.match('国家统计局解读2026年11月中国采购经理指数').includes('gen-macro'));
+  assert.ok(m.match('10月CPI同比上涨0.2%，PPI降幅收窄').includes('gen-macro'));
+  assert.ok(m.match('Minutes of the Federal Open Market Committee').includes('gen-macro'));
+  assert.ok(m.match('US inflation cools as nonfarm payrolls beat forecasts').includes('gen-macro'));
+  assert.ok(!m.match('AI 会抢走程序员的工作吗').includes('gen-macro'), '泛泛谈工作、就业的不算宏观');
 });
 
 test('语言检测', () => {
@@ -122,6 +127,10 @@ test('sources.json：政策与楼市的官方、专业媒体源登记为通用�
     'jiemian-property': ['page-list', 'gen-property'],
     'cnbc-realestate': ['feed', 'gen-property'],
     'redfin-news': ['feed', 'gen-property'],
+    'stats-sjjd': ['page-list', 'gen-macro'],
+    'jiemian-macro': ['page-list', 'gen-macro'],
+    'fed-monetary': ['feed', 'gen-macro'],
+    'econbrowser': ['feed', 'gen-macro'],
   };
   for (const [id, [kind, topic]] of Object.entries(want)) {
     const d = defs.find((x: { id: string }) => x.id === id);

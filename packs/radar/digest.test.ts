@@ -145,8 +145,8 @@ test('generateDigest：通用维度按「发生了什么→历史对照→政策
   done();
 });
 
-test('topics.json：四个通用主题都有小结用的分析思路', () => {
-  for (const id of ['gen-cn-policy', 'gen-us-policy', 'gen-property', 'gen-stock']) assert.ok((byId(id).digestFrame ?? '').length >= 40, id);
+test('topics.json：五个通用主题都有小结用的分析思路', () => {
+  for (const id of ['gen-cn-policy', 'gen-us-policy', 'gen-macro', 'gen-property', 'gen-stock']) assert.ok((byId(id).digestFrame ?? '').length >= 40, id);
   assert.ok(!topics.some((t) => t.digestFrame && !(t.profiles ?? []).includes('*')), '只有通用主题用 digestFrame');
 });
 
@@ -157,6 +157,8 @@ test('topics.json：分析思路覆盖措辞对比、领先指标、预期差，
   assert.match(policy, /配套细则/);
   const property = byId('gen-property').digestFrame ?? '';
   for (const k of ['领先', '挂牌量', '租售比', '居民中长期贷款', '长期看人口']) assert.ok(property.includes(k), k);
+  const macro = byId('gen-macro').digestFrame ?? '';
+  for (const k of ['增长', '通胀', '领先指标', '预期', '中国和美国分开']) assert.ok(macro.includes(k), k);
   const stock = byId('gen-stock').digestFrame ?? '';
   for (const k of ['预期差', '周期', '先想']) assert.ok(stock.includes(k), k);
   const all = topics.map((t) => t.digestFrame ?? '').join('');

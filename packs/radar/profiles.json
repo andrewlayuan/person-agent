@@ -2,10 +2,10 @@
   "$comment": "职业档案：每个档案对应一组默认启用的内置信息源和一套分析口径。sources.json / topics.json 里用 profiles 字段归属（省略表示只属于 tech；* 表示所有身份通用（profiles 写成 [\"*\"]））。字段：who 适用人群；focus 关注点；why 选源理由；role/importance/angle 用于分析与主题小结提示词。切换档案只启用该档案的内置源、停用其它内置源，自定义源不受影响。general 是不属于任何身份的通用大类（政策、楼市、财经股票），信息源页单独成组，切换身份不改它的启用状态。",
   "general": {
     "name": "通用",
-    "why": "政策、楼市、财经股票是任何身份都要看的基础信息，独立于职业身份：切换身份只改「我的身份」下的信息源，这里的启用状态由你自己决定，不会被切换重置。",
+    "why": "政策、宏观经济、楼市、财经股票是任何身份都要看的基础信息，独立于职业身份：切换身份只改「我的身份」下的信息源，这里的启用状态由你自己决定，不会被切换重置。",
     "categories": [
       { "label": "政策", "topics": ["gen-cn-policy", "gen-us-policy"] },
-      { "label": "楼市", "topics": ["gen-property"] },
+      {"label": "宏观", "topics": ["gen-macro"]}, { "label": "楼市", "topics": ["gen-property"] },
       { "label": "财经股票", "topics": ["gen-stock"] }
     ]
   },

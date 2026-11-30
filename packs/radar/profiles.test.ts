@@ -34,7 +34,7 @@ const enabledIds = (db: DB) => new Set((db.prepare('SELECT id FROM sources WHERE
 const idsOf = (profile: string) => new Set(loadSourceDefs().filter((d) => inProfile(d, profile)).map((d) => d.id));
 const same = (a: Set<string>, b: Set<string>) => a.size === b.size && [...a].every((x) => b.has(x));
 const topics = loadTopics();
-const GENERAL = ['gen-cn-policy', 'gen-us-policy', 'gen-property', 'gen-stock'];
+const GENERAL = ['gen-cn-policy', 'gen-us-policy', 'gen-macro', 'gen-property', 'gen-stock'];
 
 test('档案数据：7 个身份，id 唯一；每个身份都有适用人群、关注点、选择理由和分析口径', () => {
   const ps = loadProfiles();
@@ -242,11 +242,11 @@ test('技术身份的主题精简为 大模型 / Agent / AI Native 组织 / AI �
   assert.deepEqual(own, ['大模型', 'Agent', 'AI Native 组织', 'AI 硬件', 'AI 产品', 'Personal AI 产品']);
   assert.deepEqual(
     topicsOfProfile(topics, 'tech').map((t) => t.label),
-    [...own, '中国政策', '美国政策', '楼市', '财经股票'],
+    [...own, '中国政策', '美国政策', '宏观经济', '楼市', '财经股票'],
   );
 });
 
-test('通用维度（profiles 为 "*"）：每个身份都有这四个主题和对应的信息源；切换身份后通用源仍然启用', () => {
+test('通用维度（profiles 为 "*"）：每个身份都有这些通用主题和对应的信息源；切换身份后通用源仍然启用', () => {
   const generalSources = loadSourceDefs().filter((d) => profilesOf(d).includes('*'));
   assert.ok(generalSources.length >= 8, '通用信息源太少');
   for (const p of loadProfiles()) {
@@ -276,13 +276,13 @@ test('通用只和通用配对：身份的综合站点不会因通用主题的�
   assert.ok(custom.has('llm') && GENERAL.every((g) => custom.has(g)), '自定义源按全部主题过滤');
 });
 
-test('通用大类：政策 / 楼市 / 财经股票三个类目，每个通用源只归一组，且每组都引用存在的通用主题', () => {
+test('通用大类：政策 / 宏观 / 楼市 / 财经股票四个类目，每个通用源只归一组，且每组都引用存在的通用主题', () => {
   const g = listGeneral();
   assert.equal(g.name, '通用');
   assert.ok(g.why.length >= 20, '要说明为什么单列');
   assert.deepEqual(
     g.categories.map((c) => c.label),
-    ['政策', '楼市', '财经股票'],
+    ['政策', '宏观', '楼市', '财经股票'],
   );
   const general = loadSourceDefs().filter(isGeneral);
   const ids = [...g.categories.flatMap((c) => c.sourceIds), ...g.others];
