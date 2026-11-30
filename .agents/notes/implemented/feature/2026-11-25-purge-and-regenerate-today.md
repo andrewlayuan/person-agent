@@ -8,15 +8,16 @@ Status: implemented
 
 ## 决策
 
-**一个删除函数，两种用法。** `purgeItems(db, range, { dryRun, tombstone })`（`packs/radar/purge.ts`）按 `published_at` 区间（含端点）选条目；不给区间表示全部。
+**一个删除函数，两种用法。** `purgeItems(db, range, { dryRun, tombstone, dropAutoKb })`（`packs/radar/purge.ts`）按 `published_at` 区间（含端点）选条目；不给区间表示全部。
 
 - **保留**：已收藏的、已存入知识库的（`kb_docs.item_id` 指向它）不删，结果里分别报告 `keptStarred`、`keptInKb`。
+- **系统自动入库的例外**：条目唯一的知识库资料是情报自动入库（`radar_wiki_feed` 里 `item:<id>` 的 `doc_id`）建的那份时，算作"自动入库"，结果里报告 `autoKb`。`dropAutoKb: true` 时这类条目连同那份知识库资料一起删除（分块级联删除，`wiki_pages.source_doc` 置空），计入 `deleted`；否则计入 `keptInKb`。已收藏的照样保留。接口默认 `false`；界面上的「同时删除系统自动存入知识库的条目」默认勾选。重新生成不传这个参数，仍保留自动入库的条目。
 - **先预览**：`dryRun: true` 只返回 `matched` / `deleted` / 保留数，不写库。界面两步走：先请求预览，在确认框里写明将删除和保留的条数，确认后再发真正的请求。
 - **墓碑**：被删条目的 URL 写入 `radar_deleted_urls`（迁移 18），`insertEntries` 采集时跳过这些 URL；墓碑保留 180 天，每次清理时顺带删掉更早的。
 - **代表条目被删**：留下的被并入条目改为指向其中发布最早的一条，那一条成为新的代表（`dup_of` 置空），分组不丢。
 - 全部改动在一个事务里完成。
 
-**清理情报**：`POST /api/items/purge`，请求体为 `{ all: true }` 或 `{ from, to }`（毫秒时间戳），可带 `dryRun`；两种写法不能混用，`from > to` 报 400。界面入口在「情报 → 动态」筛选栏的「清理…」。
+**清理情报**：`POST /api/items/purge`，请求体为 `{ all: true }` 或 `{ from, to }`（毫秒时间戳），可带 `dryRun`、`dropAutoKb`（布尔）；两种写法不能混用，`from > to` 报 400。界面入口在「情报 → 动态」筛选栏的「清理…」。
 
 **重新生成今日**：`POST /api/regenerate`，只接受 `{ from, to }`，不接受 `all`。前端按浏览器本地时区算出今天 00:00 到 23:59:59.999。预览时额外返回启用中的信息源数。确认后服务端在后台执行 `radar.runCycle({ regenerate })`：
 
@@ -31,7 +32,13 @@ Status: implemented
 
 **只删行、不记 URL。** 代码与迁移 18 的注释写明：仍在信息源里的旧条目下一轮会被重新采回来，清理等于白做，所以要记墓碑。
 
-**连已存入知识库的条目一起删。** `purge.ts` 的注释写明：知识库条目靠情报条目取内容，删了会变成「来源已删除」并清空分块，Wiki 里引用它的出处随之失效。
+**连已存入知识库的条目一起删。** `purge.ts` 的注释写明：知识库条目靠情报条目取内容，删了会变成「来源已删除」并清空分块，Wiki 里引用它的出处随之失效。这条只对用户手动存入的条目成立；自动入库的见下一段。
+
+**自动入库的条目也一律保留（最初的做法）。** 2026-11-30 线上清理 11.1–11.29 后，动态里仍显示 3–4 天前的条目。查库发现区间内剩下的 34 条全部是 `feedRelevant` 自动存入「情报」目录的（每天约 9 条），没有一条是用户手动存的。用户并没有选择保留它们，确认框里「N 条已存入知识库的会保留」也看不出原因，所以改为可以一并删除。
+
+**总是一并删除自动入库的，不给选项。** 修复时向用户提过这个方案，用户选了"加勾选项、默认勾上"：删掉会让 Wiki 引用失效，留一个开关，想保留 Wiki 出处时可以取消勾选。
+
+**只改提示，不改行为。** 同时提给用户的方案，用户没有选：解释清楚了，用户仍然删不掉这些条目。
 
 **重新生成时也写墓碑。** 重新生成的目的就是让今天的内容被重新采集、重新分析，写了墓碑就再也采不回来，所以传 `tombstone: false`（函数注释）。
 
@@ -39,10 +46,11 @@ Status: implemented
 
 ## 影响
 
-收益：删除前能看到准确条数；清掉的内容不会自己长回来；知识库、Wiki、收藏不受清理影响；"重新生成今日"在换源后能得到一份按新配置重做的当天结果。
+收益：删除前能看到准确条数；清掉的内容不会自己长回来；收藏和手动入库的知识库资料不受清理影响；系统替用户存进知识库的条目不会让清理"删不干净"；"重新生成今日"在换源后能得到一份按新配置重做的当天结果。
 
 代价：
-- 删除不可恢复，没有回收站；收藏和已入库条目不能通过这个入口删除。
+- 删除不可恢复，没有回收站；收藏和手动入库的条目不能通过这个入口删除。
+- 默认勾选「同时删除系统自动存入知识库的条目」时，这些条目的知识库资料一起删掉，由它们摄入的 Wiki 页面失去出处（`source_doc` 置空），引用不再能跳回原文。用户把自动入库的资料挪到别的目录，仍然算自动入库。
 - 墓碑只按规范化后的 URL 判断，同一篇文章换了 URL 仍会被采回；墓碑 180 天后过期（超过 `OPC_MAX_AGE_DAYS` 的旧文章本来就不会被采集，过期后一般不会回来）。
 - 重新生成会让所有启用源完整重新下载，并重新消耗当天条目的分析、归并和全部主题小结的模型调用；分析有每轮上限，条目多时剩余部分留给后续轮次。
 - 信息源里已经下架的内容无法通过重新生成找回。
@@ -53,4 +61,4 @@ Status: implemented
 - 提交：`e32c061`（清理情报、`radar_deleted_urls`、迁移 18）、`dae3d94`（重新生成今日、`resetSourceCache`、`tombstone` 参数）、`ef1e98a`（重新生成改为重做主题小结）
 - README：「清理情报」「重新生成今日」两节
 - 代码：[packs/radar/purge.ts](../../../../packs/radar/purge.ts)、[packs/radar/service.ts](../../../../packs/radar/service.ts)（`runCycle` 的 `regenerate` 分支）、[packs/radar/collect.ts](../../../../packs/radar/collect.ts)（`resetSourceCache`、`insertEntries`）、[apps/server/main.ts](../../../../apps/server/main.ts)（`/api/items/purge`、`/api/regenerate`）、[packages/core/db.ts](../../../../packages/core/db.ts)（迁移 18）、[packs/radar/purge.test.ts](../../../../packs/radar/purge.test.ts)、[packs/radar/regenerate.test.ts](../../../../packs/radar/regenerate.test.ts)
-- 相关记录：[同一事件的多条报道归并为一条](2026-11-25-event-merge.md)
+- 相关记录：[同一事件的多条报道归并为一条](2026-11-25-event-merge.md)、[情报自动存入知识库](2026-11-25-radar-feed-to-knowledge-base.md)

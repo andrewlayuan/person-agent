@@ -326,7 +326,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       if (e instanceof PurgeInputError) throw new HttpError(400, e.message);
       throw e;
     }
-    return sendJson(res, 200, purgeItems(db, parsed.range, { dryRun: parsed.dryRun }));
+    return sendJson(res, 200, purgeItems(db, parsed.range, { dryRun: parsed.dryRun, dropAutoKb: parsed.dropAutoKb }));
   }
 
   let m = p.match(/^\/api\/items\/(\d+)$/);

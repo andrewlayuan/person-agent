@@ -37,7 +37,7 @@ test('按日期区间删除：含两端，区间外不动；先预览不改数�
   const { db, done } = tmpDb();
   const [a, b, c, d, e] = [add(db, 1), add(db, 2), add(db, 3), add(db, 4), add(db, 5)];
   const dry = purgeItems(db, { from: day(2), to: day(4) }, { dryRun: true });
-  assert.deepEqual(dry, { matched: 3, deleted: 3, keptStarred: 0, keptInKb: 0 });
+  assert.deepEqual(dry, { matched: 3, deleted: 3, keptStarred: 0, keptInKb: 0, autoKb: 0 });
   assert.equal(ids(db).length, 5, '预览不删除');
   assert.equal(db.prepare('SELECT count(*) AS n FROM radar_deleted_urls').get()!.n, 0, '预览不记录');
   const r = purgeItems(db, { from: day(2), to: day(4) });
@@ -54,9 +54,36 @@ test('删除全部：收藏的与已在知识库里的保留并分别计数', ()
   const inKb = add(db, 3);
   db.prepare("INSERT INTO kb_docs(kind, title, item_id, created_at, updated_at) VALUES ('item', 'x', ?, 1, 1)").run(inKb);
   const r = purgeItems(db, {});
-  assert.deepEqual(r, { matched: 3, deleted: 1, keptStarred: 1, keptInKb: 1 });
+  assert.deepEqual(r, { matched: 3, deleted: 1, keptStarred: 1, keptInKb: 1, autoKb: 0 });
   assert.deepEqual(ids(db), [star, inKb]);
   void plain;
+  done();
+});
+
+test('系统自动存入知识库的条目：默认保留并单独计数；dropAutoKb 时连同知识库资料一起删除，手动入库与收藏的仍保留', () => {
+  const { db, done } = tmpDb();
+  const kbDoc = (item: number): number =>
+    Number(db.prepare("INSERT INTO kb_docs(kind, title, item_id, created_at, updated_at) VALUES ('item', 'x', ?, 1, 1)").run(item).lastInsertRowid);
+  const manual = add(db, 1);
+  kbDoc(manual);
+  const auto = add(db, 2);
+  const autoDoc = kbDoc(auto);
+  db.prepare("INSERT INTO radar_wiki_feed(key, doc_id, at) VALUES (?, ?, 1)").run(`item:${auto}`, autoDoc);
+  db.prepare("INSERT INTO kb_chunks(doc_id, ord, heading, body) VALUES (?, 0, '', 'x')").run(autoDoc);
+  const autoStar = add(db, 3, { starred: true });
+  const autoStarDoc = kbDoc(autoStar);
+  db.prepare("INSERT INTO radar_wiki_feed(key, doc_id, at) VALUES (?, ?, 1)").run(`item:${autoStar}`, autoStarDoc);
+
+  assert.deepEqual(purgeItems(db, {}, { dryRun: true }), { matched: 3, deleted: 0, keptStarred: 1, keptInKb: 2, autoKb: 1 }, '默认保留');
+  const dry = purgeItems(db, {}, { dryRun: true, dropAutoKb: true });
+  assert.deepEqual(dry, { matched: 3, deleted: 1, keptStarred: 1, keptInKb: 1, autoKb: 1 });
+  assert.equal(ids(db).length, 3, '预览不删除');
+
+  assert.deepEqual(purgeItems(db, {}, { dropAutoKb: true }), dry);
+  assert.deepEqual(ids(db), [manual, autoStar]);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM kb_docs WHERE id = ?').get(autoDoc)!.n, 0, '自动入库的知识库资料一并删除');
+  assert.equal(db.prepare('SELECT count(*) AS n FROM kb_chunks WHERE doc_id = ?').get(autoDoc)!.n, 0);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM kb_docs').get()!.n, 2, '手动入库、已收藏的知识库资料不动');
   done();
 });
 
@@ -68,7 +95,7 @@ test('被删条目的网址进入黑名单；全文检索索引同步删除；�
   purgeItems(db, {}, { now: 123 });
   assert.deepEqual(db.prepare('SELECT url, at FROM radar_deleted_urls').all().map((r) => ({ ...r })), [{ url, at: 123 }]);
   assert.equal((db.prepare("SELECT count(*) AS n FROM items_fts WHERE items_fts MATCH ?").get(`"T${seq}"`) as { n: number }).n, 0);
-  assert.deepEqual(purgeItems(db, {}), { matched: 0, deleted: 0, keptStarred: 0, keptInKb: 0 });
+  assert.deepEqual(purgeItems(db, {}), { matched: 0, deleted: 0, keptStarred: 0, keptInKb: 0, autoKb: 0 });
   done();
 });
 
@@ -113,9 +140,10 @@ test('采集：被清理过的网址不会被重新采回来，新网址照常�
 });
 
 test('请求体校验', () => {
-  assert.deepEqual(parsePurgeBody({ all: true }), { range: {}, dryRun: false });
-  assert.deepEqual(parsePurgeBody({ from: 1, to: 2, dryRun: true }), { range: { from: 1, to: 2 }, dryRun: true });
-  for (const bad of [{}, { from: 1 }, { to: 1 }, { all: true, from: 1, to: 2 }, { all: 'yes' }, { from: 5, to: 1 }, { from: -1, to: 1 }, { from: '1', to: 2 }, { from: 1.5, to: 2 }, { from: 1, to: 2, dryRun: 'x' }, { all: false }]) {
+  assert.deepEqual(parsePurgeBody({ all: true }), { range: {}, dryRun: false, dropAutoKb: false });
+  assert.equal(parsePurgeBody({ all: true, dropAutoKb: true }).dropAutoKb, true);
+  assert.deepEqual(parsePurgeBody({ from: 1, to: 2, dryRun: true }), { range: { from: 1, to: 2 }, dryRun: true, dropAutoKb: false });
+  for (const bad of [{}, { from: 1 }, { to: 1 }, { all: true, from: 1, to: 2 }, { all: 'yes' }, { from: 5, to: 1 }, { from: -1, to: 1 }, { from: '1', to: 2 }, { from: 1.5, to: 2 }, { from: 1, to: 2, dryRun: 'x' }, { all: false }, { all: true, dropAutoKb: 'yes' }]) {
     assert.throws(() => parsePurgeBody(bad as Record<string, unknown>), PurgeInputError, JSON.stringify(bad));
   }
 });

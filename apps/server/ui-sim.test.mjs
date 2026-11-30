@@ -759,7 +759,7 @@ console.log('✓ 统一中文：标题补译、详情默认中文');
 // 7.1c 清理情报：全部 / 日期区间，先预览再确认，保留收藏的
 routes['GET /api/items'] = () => ({ items: [ITEM(1, null, null)] });
 routes['GET /api/status'] = { state: { running: false }, stats: { today: 5, pending: 0 } };
-let purgeReply = (b) => (b.dryRun ? { matched: 4, deleted: 3, keptStarred: 1, keptInKb: 0 } : { matched: 4, deleted: 3, keptStarred: 1, keptInKb: 0 });
+let purgeReply = (b) => (b.dryRun ? { matched: 4, deleted: 3, keptStarred: 1, keptInKb: 0, autoKb: 2 } : { matched: 4, deleted: 3, keptStarred: 1, keptInKb: 0, autoKb: 2 });
 routes['POST /api/items/purge'] = (b) => purgeReply(b);
 const purgeCalls = () => calls.filter((c) => c.url === '/api/items/purge');
 assert.ok($('purge-box').hidden, '默认不显示清理面板');
@@ -769,7 +769,10 @@ const pEls = () => walk($('purge-box'));
 const dates = () => pEls().filter((el) => el.tagName === 'INPUT' && el.attrs.type === 'date');
 const radios = () => pEls().filter((el) => el.tagName === 'INPUT' && el.attrs.type === 'radio');
 assert.equal(dates().length, 2);
-assert.match($('purge-box').textContent, /已收藏的、已存入知识库的条目会保留/);
+assert.match($('purge-box').textContent, /已收藏的、手动存入知识库的条目会保留/);
+const autoBox = () => pEls().find((el) => el.tagName === 'INPUT' && el.attrs.type === 'checkbox');
+assert.ok(autoBox() && autoBox().checked, '「同时删除系统自动存入知识库的条目」默认勾选');
+assert.match($('purge-box').textContent, /同时删除系统自动存入知识库的条目/);
 const pBtn = (t) => pEls().find((el) => el.tagName === 'BUTTON' && el.textContent === t);
 // 日期区间：先 dryRun，再确认，再真正删除
 dates()[0].value = '2026-11-01';
@@ -779,9 +782,9 @@ await pBtn('删除').fire('click');
 await tick();
 const pc = purgeCalls();
 assert.equal(pc.length, 2, '先预览再删除');
-assert.deepEqual(pc[0].body, { from: new Date('2026-11-01T00:00:00').getTime(), to: new Date('2026-11-03T23:59:59.999').getTime(), dryRun: true });
-assert.deepEqual(pc[1].body, { from: pc[0].body.from, to: pc[0].body.to });
-assert.match(confirms[nConf0], /2026-11-01 至 2026-11-03.*共 3 条.*无法恢复.*1 条已收藏的会保留.*不会再被重新采集/s, '确认文案带数量与保留说明');
+assert.deepEqual(pc[0].body, { from: new Date('2026-11-01T00:00:00').getTime(), to: new Date('2026-11-03T23:59:59.999').getTime(), dropAutoKb: true, dryRun: true });
+assert.deepEqual(pc[1].body, { from: pc[0].body.from, to: pc[0].body.to, dropAutoKb: true });
+assert.match(confirms[nConf0], /2026-11-01 至 2026-11-03.*共 3 条.*无法恢复.*其中 2 条是系统自动存入知识库的，会连同知识库资料一起删除.*1 条已收藏的会保留.*不会再被重新采集/s, '确认文案带数量、自动入库与保留说明');
 assert.match($('toast').textContent, /已删除 3 条，保留 1 条已收藏/);
 assert.ok($('purge-box').hidden, '完成后收起面板');
 // 取消确认：不发出真正的删除
@@ -801,16 +804,23 @@ assert.ok(dates().every((d) => d.disabled), '选「全部」时日期框禁用')
 const n1 = purgeCalls().length;
 await pBtn('删除').fire('click');
 await tick();
-assert.deepEqual(purgeCalls()[n1].body, { all: true, dryRun: true });
-assert.deepEqual(purgeCalls()[n1 + 1].body, { all: true });
+assert.deepEqual(purgeCalls()[n1].body, { all: true, dropAutoKb: true, dryRun: true });
+assert.deepEqual(purgeCalls()[n1 + 1].body, { all: true, dropAutoKb: true });
 // 范围内没有可删的
 await $('purge-open').fire('click');
-purgeReply = () => ({ matched: 2, deleted: 0, keptStarred: 2, keptInKb: 0 });
+purgeReply = () => ({ matched: 2, deleted: 0, keptStarred: 2, keptInKb: 0, autoKb: 0 });
 const n2 = purgeCalls().length;
 await pBtn('删除').fire('click');
 await tick();
 assert.equal(purgeCalls().length, n2 + 1, '没有可删的只预览');
 assert.match($('toast').textContent, /都是已收藏或已在知识库里的/);
+// 取消勾选：自动入库的也保留，提示可以勾选一并清理
+autoBox().checked = false;
+purgeReply = () => ({ matched: 3, deleted: 0, keptStarred: 1, keptInKb: 2, autoKb: 2 });
+await pBtn('删除').fire('click');
+await tick();
+assert.equal(purgeCalls().at(-1).body.dropAutoKb, false);
+assert.match($('toast').textContent, /其中 2 条是系统自动存入的.*勾选.*一并清理/);
 // 日期不完整
 radios()[1].checked = true;
 radios()[0].checked = false;

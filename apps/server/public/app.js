@@ -683,18 +683,27 @@ function buildPurge() {
     from.disabled = to.disabled = isAll();
   };
   for (const r of radios) r.addEventListener('change', sync);
+  const autoLabel = h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: true }), ' 同时删除系统自动存入知识库的条目（Wiki 里对它们的引用会失效）');
+  const dropAuto = autoLabel.children[0];
+  dropAuto.checked = true;
   const go = h('button', { type: 'button', class: 'danger', text: '删除', onclick: () => run(go) });
   async function run(btn) {
-    const body = isAll() ? { all: true } : { from: dayStart(from.value), to: dayEnd(to.value) };
-    if (!isAll() && (!from.value || !to.value || Number.isNaN(body.from) || Number.isNaN(body.to))) return toast('请选择开始和结束日期');
-    if (!isAll() && body.from > body.to) return toast('开始日期不能晚于结束日期');
+    const range = isAll() ? { all: true } : { from: dayStart(from.value), to: dayEnd(to.value) };
+    if (!isAll() && (!from.value || !to.value || Number.isNaN(range.from) || Number.isNaN(range.to))) return toast('请选择开始和结束日期');
+    if (!isAll() && range.from > range.to) return toast('开始日期不能晚于结束日期');
+    const drop = dropAuto.checked;
+    const body = { ...range, dropAutoKb: drop };
     btn.disabled = true;
     try {
       const pre = await api('/api/items/purge', { method: 'POST', body: { ...body, dryRun: true } });
-      if (!pre.deleted) return toast(pre.matched ? `范围内 ${pre.matched} 条都是已收藏或已在知识库里的，没有可删除的` : '这个范围内没有情报');
+      if (!pre.deleted) {
+        const hint = !drop && pre.autoKb ? `（其中 ${pre.autoKb} 条是系统自动存入的，勾选「同时删除系统自动存入知识库的条目」可一并清理）` : '';
+        return toast(pre.matched ? `范围内 ${pre.matched} 条都是已收藏或已在知识库里的，没有可删除的${hint}` : '这个范围内没有情报');
+      }
       const keep = [pre.keptStarred ? `${pre.keptStarred} 条已收藏` : '', pre.keptInKb ? `${pre.keptInKb} 条已存入知识库` : ''].filter(Boolean).join('、');
+      const auto = drop && pre.autoKb ? `\n其中 ${pre.autoKb} 条是系统自动存入知识库的，会连同知识库资料一起删除。` : '';
       const what = isAll() ? '全部情报' : `${from.value} 至 ${to.value} 的情报`;
-      if (!confirm(`将删除${what}共 ${pre.deleted} 条，无法恢复。${keep ? `\n${keep}的会保留。` : ''}\n删除后这些条目不会再被重新采集。继续？`)) return;
+      if (!confirm(`将删除${what}共 ${pre.deleted} 条，无法恢复。${auto}${keep ? `\n${keep}的会保留。` : ''}\n删除后这些条目不会再被重新采集。继续？`)) return;
       const r = await api('/api/items/purge', { method: 'POST', body });
       toast(`已删除 ${r.deleted} 条${keep ? `，保留 ${keep}` : ''}`);
       box.hidden = true;
@@ -708,8 +717,9 @@ function buildPurge() {
     }
   }
   box.replaceChildren(
-    h('div', { class: 'purge-row' }, h('strong', { text: '清理情报' }), h('span', { class: 'muted', text: '已收藏的、已存入知识库的条目会保留' })),
+    h('div', { class: 'purge-row' }, h('strong', { text: '清理情报' }), h('span', { class: 'muted', text: '已收藏的、手动存入知识库的条目会保留' })),
     h('div', { class: 'purge-row' }, allRadio, rangeRadio, from, h('span', { text: '至' }), to),
+    h('div', { class: 'purge-row' }, autoLabel),
     h('div', { class: 'purge-row' }, go, h('button', { type: 'button', class: 'ghost', text: '取消', onclick: () => (box.hidden = true) })),
   );
   sync();
