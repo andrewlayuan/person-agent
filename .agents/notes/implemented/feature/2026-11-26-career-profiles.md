@@ -23,6 +23,11 @@ Status: implemented
 
 **通用类目独立成组。** 通用源不属于任何身份：切换身份不启用也不停用它们，身份按钮上的源数、主题数都不含通用部分；信息源页把它们单独放在「通用 · 所有身份共用」块里，按 `profiles.json` 的 `general.categories`（政策、楼市、财经股票）分组。
 
+**动态按身份和通用分两个范围。** 主题栏第一行是「★ 我的关注」「全部」和身份主题，第二行是「全部通用」和四个通用主题；`/api/meta` 的主题带 `general` 标记。`/api/items` 的 `scope` 参数（`main.ts` 的 `scopeFilter`，`listItems` 的 `excludeSources` / `anyOf`）：
+- `scope=own`（「全部」）：排除通用源的条目，身份源和自定义源里打了通用主题的条目仍然显示；
+- `scope=general`（「全部通用」）：通用源的全部条目，加上其他源里命中通用主题的条目，并按通用主题各显示一张小结卡片；
+- 搜索框有关键词时前端不传 `scope`，在全部内容里找。
+
 **新源与旧身份。** `syncSources` 同步 `sources.json` 时，新出现的内置源只有属于当前身份（或通用）才默认启用；已有源保留各自的启用状态，`sources.json` 里删掉的内置源连同条目一起删除。早期身份 id `ai`、`dev` 映射为 `tech`，`investor` 映射为 `founder`（`profile-id.ts`），启动时 `migrateLegacyProfile` 重新应用一次。
 
 **信息源列表默认折叠其他身份。** 只显示当前身份的源、自定义源和手动启用的其他源，其余收在「显示其它身份的信息源（N）」里；搜索在全部源中进行。
@@ -39,6 +44,8 @@ Status: implemented
 
 **通用源随身份切换启停。** `profiles.json` 的 `general.why` 写明：政策、楼市、财经股票是任何身份都要看的基础信息，切换身份不应该重置它们，启用状态由用户自己决定。
 
+**「全部」混入通用源的条目（`42737e5` 之前）。** 通用源启用后，政策、楼市、财经新闻和身份内容排在同一个列表里。`42737e5` 让「全部」只看身份自己的源，通用内容放到「全部通用」，README 写明目的是"不混入政策、楼市、财经的新闻"。
+
 ## 影响
 
 收益：一个开关就能把信息源、主题和分析口径整体切到另一个职业视角；金融身份的重要度刻度按"央行利率或重大监管决定 → 系统性风险"打分，而不是"行业级重大发布"。综合站点的过滤随身份收紧，噪音更少。
@@ -48,9 +55,10 @@ Status: implemented
 - 同一时间只有一个身份生效，不能同时看两个身份的世界；第一次切到某个身份时，它的主题小结要等下一轮采集或手动生成。
 - 分析结果（重要度、主题）按分析当时的身份口径写入，切换后旧条目不会重新打分。
 - 身份、源和主题的归属都写在三个 JSON 文件里，增删要改代码并重启；新增源需要逐个实测能通过 robots.txt、白名单和解析（README）。中文法务和金融的公开源很少。
+- 「全部」不再是字面上的全部：通用源的条目只在「全部通用」或搜索时出现。`scope` 查询每次都读一遍 `sources.json` 来确定通用源 id。
 
 ## 来源
 
-- 提交：`380c951`（职业档案与切换）、`534cf06`（列表折叠其他身份的源）、`024debf`（七类身份、主题与口径随身份变化、旧 id 迁移）、`468429a`（综合源只收本身份主题、动态只显示启用源）、`ef1e98a`（通用类目、`profiles: ["*"]`）
+- 提交：`380c951`（职业档案与切换）、`534cf06`（列表折叠其他身份的源）、`024debf`（七类身份、主题与口径随身份变化、旧 id 迁移）、`468429a`（综合源只收本身份主题、动态只显示启用源）、`ef1e98a`（通用类目、`profiles: ["*"]`）、`42737e5`（动态分身份与通用两个范围）
 - README：「职业档案与信息源」一节
 - 代码：[packs/radar/profiles.json](../../../../packs/radar/profiles.json)、[packs/radar/profiles.ts](../../../../packs/radar/profiles.ts)、[packs/radar/profile-id.ts](../../../../packs/radar/profile-id.ts)、[packs/radar/collect.ts](../../../../packs/radar/collect.ts)（`syncSources`、`filterTopicIds`）、[packs/radar/prefs.ts](../../../../packs/radar/prefs.ts)、[packs/radar/query.ts](../../../../packs/radar/query.ts)、[packs/radar/profiles.test.ts](../../../../packs/radar/profiles.test.ts)、[packs/radar/collect-filter.test.ts](../../../../packs/radar/collect-filter.test.ts)

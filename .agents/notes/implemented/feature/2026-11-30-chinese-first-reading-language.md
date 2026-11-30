@@ -18,7 +18,13 @@ Status: implemented
 
 **阅读语言由用户决定。** 「我的 → 个人信息」里的阅读语言为 `zh`（默认）或 `en`。为 `en` 时，前端标题显示原文、详情直接显示原文，不发起标题补译和全文翻译请求。
 
-**个人信息单独存在 `prefs` 表。** `packs/memory/user.ts`：键 `user_info`，字段为称呼（≤ 40 字）、阅读语言、所在城市（≤ 60 字）、时区（只接受 `Asia/Shanghai` 这类 IANA 名或 `UTC+8` 写法）；保存前去掉控制字符并截断，非法的语言或时区返回 400。接口为 `GET/PUT /api/user`，`/api/meta` 也带上它。城市和时区作为读者背景带进「我的关注」小结的生成（与画像、记忆拼在一起），用来判断政策、楼市、财经这类通用内容与读者的关联，未填就不带；各主题的小结不带用户背景。
+**个人信息单独存在 `prefs` 表。** `packs/memory/user.ts`：键 `user_info`，字段为称呼（≤ 40 字）、阅读语言、所在城市（≤ 60 字）、时区（只接受 `Asia/Shanghai` 这类 IANA 名或 `UTC+8` 写法）；保存前去掉控制字符和尖括号（避免冒充提示词里的标签）并截断，非法的语言或时区返回 400。接口为 `GET/PUT /api/user`，`/api/meta` 也带上它。
+
+**所在地参与相关度判断，称呼只用于界面。** `userInfoBlock` 只把城市和时区写成 `<user_info>` 块，并说明与读者所在城市、省份或国家直接相关的政策、楼市、本地市场与民生内容关联度更高；两项都没填时返回空串。`withUserInfo` 把这一块拼在记忆上下文前面，用在：
+- 条目分析：自动采集（`Radar` 的 `analyzeContext`）和手动「分析」（`safeContext('analyze')`）都带，只填了城市、没有任何记忆时也会给出 `relevance`；
+- 「我的关注」小结：自动刷新（`digestContext`）和手动生成（`safeContext('digest')`）都带。
+
+各主题的小结（`generateDigest`）不带任何用户背景。
 
 ## 备选方案
 
@@ -26,19 +32,25 @@ Status: implemented
 
 **把阅读语言、所在地等作为记忆条目保存。** `user.ts` 文件头注释写明放在 `prefs` 表、和记忆分开的原因：不参与记忆整理，也不会被「清空记忆」删掉。README「个人信息」一节说法相同。
 
+**称呼也发给模型（`ef1e98a` 的 `userInfoLine`）。** 当时的信息行包含称呼、城市、时区。`42737e5` 改为 `userInfoBlock`，不再带称呼，注释写明原因：称呼对判断关联没有帮助。
+
+**所在地只用于「我的关注」小结（`ef1e98a` 的做法）。** 当时条目分析只带记忆，没有记忆的用户所有条目的 `relevance` 都是 NULL，本地政策、楼市新闻也不会被标为「与你相关」。`42737e5` 把所在地带进自动和手动分析，README 写明"只填城市、没有任何记忆时也会判断相关度"。
+
 ## 影响
 
-收益：列表在分析积压时也基本是中文；全文译文只译一次、跨会话复用；不想看译文的用户可以整体关掉前端的自动翻译；个人信息不会被模型改写或随记忆清空丢失。
+收益：列表在分析积压时也基本是中文；全文译文只译一次、跨会话复用；不想看译文的用户可以整体关掉前端的自动翻译；个人信息不会被模型改写或随记忆清空丢失；只填了城市的新用户也能看到「与你相关」的本地内容。
 
 代价：
 - 标题补译每轮最多多 3 次模型调用，列表浏览时还会按页触发；全文自动翻译让"展开一条英文资讯"本身就会产生一次模型调用（输出上限 8000 tokens，原文只译前 12000 字符）。
 - 阅读语言只控制前端：服务端每轮的标题补译（`Radar.runCycle` 的「标题翻译」阶段）不看阅读语言，设为英文时仍会照常补译标题；分析产出的中文摘要和要点也不受影响。
 - 分析后 `title_zh` 会被分析结果覆盖，同一条标题可能先后出现两种译法。
 - 个人信息只有一份，不按身份区分。
+- 改了城市后，已分析的条目不会重判相关度，要手动「分析」或「重新生成今日」。
+- README「个人信息」一节说主题小结也据所在地判断关联，代码里只有「我的关注」小结带所在地，以代码为准。
 
 ## 来源
 
-- 提交：`962783f`（一键翻译全文）、`ef1e98a`（标题补译、详情自动翻译、阅读语言与个人信息）
+- 提交：`962783f`（一键翻译全文）、`ef1e98a`（标题补译、详情自动翻译、阅读语言与个人信息）、`42737e5`（所在地进条目分析、称呼不发给模型、尖括号过滤）
 - README：「界面」「我的 → 个人信息」两节
 - 代码：[packs/radar/analyze.ts](../../../../packs/radar/analyze.ts)（`untranslatedTitles`、`translateTitles`、`translatePendingTitles`、`translateItem`）、[packs/radar/service.ts](../../../../packs/radar/service.ts)（`TITLE_PER_RUN`）、[apps/server/public/app.js](../../../../apps/server/public/app.js)（`readingZh`、`ensureTitles`、详情渲染）、[apps/server/main.ts](../../../../apps/server/main.ts)（`/api/items/translate-titles`、`/api/user`）、[packs/memory/user.ts](../../../../packs/memory/user.ts)
 - 相关记录：[情报雷达管线](../architecture/2026-11-10-radar-pipeline-egress-mcp.md)、[主题小结取代整体简报](2026-11-30-topic-digests-replace-brief.md)
