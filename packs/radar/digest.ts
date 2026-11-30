@@ -4,6 +4,7 @@
 import type { DB } from '../../packages/core/db.ts';
 import type { Llm } from '../../packages/core/llm.ts';
 import { SAFETY, sp } from './analyze.ts';
+import { isGeneral } from './profile-id.ts';
 import type { Lens, Topic } from './text.ts';
 
 export const DIGEST_LIMITS = {
@@ -76,6 +77,24 @@ const mmdd = (t: number): string => {
 };
 
 /**
+ * 通用维度（政策、楼市、财经股票）的小结写给普通读者：大白话，按「这周发生了什么 → 放到历史里看 → 政策信号 → 接下来可能怎么走」四节，
+ * 推演用主题的 digestFrame（专业人士常用的分析思路）。不随职业身份变口吻：这些维度所有身份共用，读者未必懂行。
+ */
+function generalPrompt(topic: Topic): { system: string; task: string } {
+  return {
+    system: `你是严谨的中文${topic.label}分析师，擅长把专业判断讲成大白话。当下发生的事只使用给出的条目；历史对照只用广为人知的公开史实，不编造数字；不写链接。`,
+    task: `下面是「${topic.label}」主题近 ${DIGEST_LIMITS.windowDays} 天的资讯${topic.hint ? `（${topic.hint}）` : ''}。请写给不懂行的普通读者看：
+- 说大白话：像给朋友解释一样，句子短，少用术语；非用不可的术语，后面用括号加一句白话解释，例如「去化周期（按现在的卖法，多久能把房子卖完）」。
+- 把历史、当下和政策走向连起来讲，分四节：
+1. 「## 这周发生了什么」3-5 条：最重要的事，每条一两句话，句末用 [编号] 标注来源（可多个，如 [2][5]）。
+2. 「## 放到历史里看」1-3 条：拿过去类似的阶段或政策作对照，说明这次一样在哪、不一样在哪，并标出对应的 [编号]。只用广为人知的历史事件和年份，不写条目里没有的具体数字；找不到可靠的对照就写「暂无合适的历史对照」。
+3. 「## 政策在释放什么信号」1-3 条：政策是在放松、收紧、托底还是观望，依据哪些条目 [编号]；没有和政策有关的条目就写「本期没有明显的政策信号」。
+4. 「## 接下来可能怎么走」2-3 条：按下面的分析思路推演，用「如果……就……」的说法，并点出接下来要盯住的信号。每条都要有条目依据并标 [编号]；证据不足时写明「信号较弱」；不预测具体数字或日期，不给买房卖房、买卖股票的建议。
+${topic.digestFrame ? `分析思路：${topic.digestFrame}。\n` : ''}`,
+  };
+}
+
+/**
  * 生成并保存某个主题的小结；条目不足时抛 DigestError，不调用模型。
  * place 是读者所在地（`<user_info>` 块，只有城市与时区），只用于点明与读者所在地直接相关的内容；为空时提示词不变。
  */
@@ -85,24 +104,29 @@ export async function generateDigest(db: DB, llm: Llm, topic: Topic, lens: Lens,
     throw new DigestError(`「${topic.label}」近 ${DIGEST_LIMITS.windowDays} 天已分析的条目不足 ${DIGEST_LIMITS.minItems} 条，暂时无法总结`);
   }
   const list = rows.map((r, i) => `[${i + 1}] (${r.source}｜重要度${r.importance}｜${mmdd(r.published_at)}) ${r.title}：${r.summary_zh ?? ''}`).join('\n');
+  const general = isGeneral(topic) ? generalPrompt(topic) : null;
+  const system = general?.system ?? `你是严谨的中文${sp(lens.role)}${lens.role}情报分析师，只使用给出的条目，不引入外部事实，不写链接。`;
+  const task =
+    general?.task ??
+    `下面是「${topic.label}」主题近 ${DIGEST_LIMITS.windowDays} 天的资讯${topic.hint ? `（${topic.hint}）` : ''}。请面向${sp(lens.role)}${lens.role}读者写这个主题的小结与趋势：
+1. 「## 本期小结」3-5 条，概括最重要的进展，每条一句话，句末用 [编号] 标注来源（可多个，如 [2][5]）。
+2. 「## 趋势分析」2-4 条：指出正在形成的方向、反复出现的信号或分歧，并说明${lens.angle}。每条都要有条目依据并标 [编号]；证据不足时写明「信号较弱」，不要预测具体数字或日期。
+`;
   const content = await llm.chat(
     [
-      { role: 'system', content: `你是严谨的中文${sp(lens.role)}${lens.role}情报分析师，只使用给出的条目，不引入外部事实，不写链接。` },
+      { role: 'system', content: system },
       {
         role: 'user',
         content: `${SAFETY.replace('<item>', '<items>')}
 
-下面是「${topic.label}」主题近 ${DIGEST_LIMITS.windowDays} 天的资讯${topic.hint ? `（${topic.hint}）` : ''}。请面向${sp(lens.role)}${lens.role}读者写这个主题的小结与趋势：
-1. 「## 本期小结」3-5 条，概括最重要的进展，每条一句话，句末用 [编号] 标注来源（可多个，如 [2][5]）。
-2. 「## 趋势分析」2-4 条：指出正在形成的方向、反复出现的信号或分歧，并说明${lens.angle}。每条都要有条目依据并标 [编号]；证据不足时写明「信号较弱」，不要预测具体数字或日期。
-${topic.digestHint ? `补充要求：${topic.digestHint}。\n` : ''}使用纯文本：节标题以「## 」开头，条目以「- 」开头。不要输出任何 URL。
+${task}${topic.digestHint ? `补充要求：${topic.digestHint}。\n` : ''}使用纯文本：节标题以「## 」开头，条目以「- 」开头。不要输出任何 URL。
 ${place ? `\n下面是读者所在地，只用于判断与读者的关联：与读者所在城市、省份或国家直接相关的条目，在对应那一条里点明；不要当作资讯来源，也不要为此增加条目。\n${place}\n` : ''}
 <items>
 ${list}
 </items>`,
       },
     ],
-    { maxTokens: 1500, temperature: 0.4 },
+    { maxTokens: general ? 2200 : 1500, temperature: 0.4 },
   );
   const clean = content.replace(/https?:\/\/\S+/g, '').trim();
   if (!clean) throw new DigestError('模型没有返回内容');

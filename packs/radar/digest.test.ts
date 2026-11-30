@@ -116,6 +116,39 @@ test('generateDigest：传了读者所在地时带进提示词，只用于判断
   done();
 });
 
+test('generateDigest：通用维度按「发生了什么→历史对照→政策信号→走向」写大白话，带分析思路，不随身份变口吻', async () => {
+  const { db, done } = tmpDb();
+  for (let i = 1; i <= 3; i++) add(db, i, 'gen-property', { source: i === 1 ? 'stats-release' : 'yicai-property' });
+  for (let i = 1; i <= 3; i++) add(db, i, 'llm');
+  const calls: { m: Msg[]; o: { maxTokens?: number } }[] = [];
+  const llm = { enabled: true, chat: async (m: Msg[], o: { maxTokens?: number }) => (calls.push({ m, o }), '## 这周发生了什么\n- 房价还在跌 [1]') } as unknown as Llm;
+  const place = '<user_info>\n读者所在城市：杭州。\n</user_info>';
+  await generateDigest(db, llm, byId('gen-property'), lensOf(db, 'finance'), 'finance', Date.now(), place);
+  const [sys, user] = [calls[0].m[0].content, calls[0].m[1].content];
+  assert.match(sys, /楼市分析师，擅长把专业判断讲成大白话/);
+  assert.match(sys, /历史对照只用广为人知的公开史实，不编造数字/);
+  assert.doesNotMatch(sys + user, /金融|情报分析师/, '不用身份口吻');
+  for (const h of ['## 这周发生了什么', '## 放到历史里看', '## 政策在释放什么信号', '## 接下来可能怎么走']) assert.ok(user.includes(`「${h}」`), h);
+  assert.match(user, /说大白话/);
+  assert.match(user, /「如果……就……」/);
+  assert.match(user, /不给买房卖房、买卖股票的建议/);
+  assert.match(user, /分析思路：按看楼市常用的五个方面推演：供需/);
+  assert.match(user, /\[1\] \(国家统计局·数据发布｜重要度3｜/);
+  assert.ok(user.includes(place));
+  assert.equal(calls[0].o.maxTokens, 2200);
+  await generateDigest(db, llm, byId('llm'), lensOf(db, 'tech'), 'tech');
+  const other = calls.at(-1)!;
+  assert.match(other.m[1].content, /「## 本期小结」3-5 条[\s\S]*「## 趋势分析」/, '身份主题保持原结构');
+  assert.doesNotMatch(other.m[1].content, /大白话|分析思路/);
+  assert.equal(other.o.maxTokens, 1500);
+  done();
+});
+
+test('topics.json：四个通用主题都有小结用的分析思路', () => {
+  for (const id of ['gen-cn-policy', 'gen-us-policy', 'gen-property', 'gen-stock']) assert.ok((byId(id).digestFrame ?? '').length >= 40, id);
+  assert.ok(!topics.some((t) => t.digestFrame && !(t.profiles ?? []).includes('*')), '只有通用主题用 digestFrame');
+});
+
 test('refreshDigests：把读者所在地传给每个主题小结', async () => {
   const { db, done } = tmpDb();
   for (let i = 1; i <= 3; i++) add(db, i, 'llm');

@@ -9,6 +9,8 @@ export interface Topic {
   hint?: string;
   /** 生成主题小结时的额外要求（例如按市场分别说明） */
   digestHint?: string;
+  /** 通用维度小结里「接下来可能怎么走」用的分析思路（专业人士常用的看法） */
+  digestFrame?: string;
   /** false：关键词太宽泛，分析后只采用模型判定 */
   autoTag?: boolean;
   /** 适用的职业档案（见 profiles.json）；省略表示只属于 tech，["*"] 表示所有档案通用 */
