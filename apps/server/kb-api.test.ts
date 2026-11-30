@@ -139,3 +139,20 @@ test('GET /api/kb/export：200、application/zip、文件名 tianshu-kb-YYYYMMDD
     await s.close();
   }
 });
+
+test('POST /api/kb/docs/batch-delete：一次删除多条，不存在的跳过并计数；参数非法 400', async () => {
+  const s = await kbServer();
+  const a = createDoc(s.db, { kind: 'note', title: 'A', body: 'a' });
+  const b = createDoc(s.db, { kind: 'note', title: 'B', body: 'b' });
+  const c = createDoc(s.db, { kind: 'note', title: 'C', body: 'c' });
+  const r = await s.call('POST', '/api/kb/docs/batch-delete', { ids: [a, b, 99999] });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.data, { deleted: 2, missing: 1 });
+  const left = (s.db.prepare('SELECT id FROM kb_docs ORDER BY id').all() as { id: number }[]).map((x) => Number(x.id));
+  assert.deepEqual(left, [c]);
+  assert.equal((s.db.prepare('SELECT count(*) AS n FROM kb_chunks WHERE doc_id IN (?, ?)').get(a, b) as { n: number }).n, 0, '分块一并删除');
+  for (const bad of [{}, { ids: [] }, { ids: 'x' }, { ids: [1.5] }, { ids: [0] }, { ids: Array.from({ length: 501 }, (_, i) => i + 1) }]) {
+    assert.equal((await s.call('POST', '/api/kb/docs/batch-delete', bad)).status, 400, JSON.stringify(bad).slice(0, 40));
+  }
+  await s.close();
+});

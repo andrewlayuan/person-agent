@@ -50,7 +50,7 @@ export function initKb({ h, api, toast, show, openReview, openItem, renderMarkdo
   const FILE_MAX = 10 * 1024 * 1024;
   const SUGGEST_CHARS = 1500;
   /** folder：null 为全部，'none' 为未归类，数字为目录 id；view：list | doc | edit */
-  const st = { tree: null, folder: null, q: '', view: 'list', docId: null, docTab: null, seq: 0, collapsed: new Set(), dialog: Promise.resolve(), cancel: null };
+  const st = { tree: null, folder: null, q: '', view: 'list', docId: null, docTab: null, seq: 0, collapsed: new Set(), dialog: Promise.resolve(), cancel: null, picking: false, picked: new Set() };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const when = (ts) => new Date(ts).toLocaleString('zh-CN', { hour12: false });
   const day = (ts) => new Date(ts).toLocaleDateString('zh-CN');
@@ -233,6 +233,8 @@ export function initKb({ h, api, toast, show, openReview, openItem, renderMarkdo
     $('kb-q').value = '';
     st.view = 'list';
     st.docId = null;
+    st.picking = false;
+    st.picked.clear();
     renderTree();
     loadList().catch((e) => toast(e.message));
   }
@@ -388,22 +390,79 @@ export function initKb({ h, api, toast, show, openReview, openItem, renderMarkdo
       const empty = st.folder == null ? '知识库还是空的。可以上传资料、新建笔记，或者在评审和资讯里点「存入知识库」。' : '这里还没有条目';
       return body.replaceChildren(crumb, h('p', { class: 'empty kb-empty', text: empty }));
     }
+    const ids = new Set(docs.map((d) => d.id));
+    for (const id of [...st.picked]) if (!ids.has(id)) st.picked.delete(id);
+    const rerender = () => renderList(data);
+    if (!st.picking) {
+      crumb.append(h('span', { class: 'spacer' }), h('button', { type: 'button', class: 'link kb-pick-open', text: '批量删除', onclick: () => ((st.picking = true), st.picked.clear(), rerender()) }));
+    }
+    const pickBar = st.picking ? batchBar(docs, rerender) : null;
     body.replaceChildren(
-      crumb,
+      ...[crumb, pickBar].filter(Boolean),
       h(
         'ol',
         { class: 'kb-list' },
         docs.map((d) => {
+          const box = st.picking
+            ? h('input', {
+                type: 'checkbox',
+                class: 'kb-pick',
+                'data-id': String(d.id),
+                'aria-label': `选择「${d.title}」`,
+                checked: st.picked.has(d.id) ? true : null,
+                onchange: (e) => (e.target.checked ? st.picked.add(d.id) : st.picked.delete(d.id), rerender()),
+              })
+            : null;
+          if (box) box.checked = st.picked.has(d.id);
           const li = h(
             'li',
-            { class: 'kb-doc-row' },
-            h('div', { class: 'kb-line' }, kindTag(d), titleLink(d), statusTag(d), wikiTag(d)),
+            { class: `kb-doc-row${st.picking && st.picked.has(d.id) ? ' picked' : ''}` },
+            h('div', { class: 'kb-line' }, box, kindTag(d), titleLink(d), statusTag(d), wikiTag(d)),
             h('div', { class: 'kb-meta muted', text: `${d.path} · ${day(d.updated_at)}` }),
           );
-          dragSrc(li, `kb-doc:${d.id}`);
+          if (!st.picking) dragSrc(li, `kb-doc:${d.id}`);
           return li;
         }),
       ),
+    );
+  }
+
+  /** 多选工具条：全选、已选数、删除所选、取消 */
+  function batchBar(docs, rerender) {
+    const n = st.picked.size;
+    const all = h('input', { type: 'checkbox', 'aria-label': '全选', checked: n && n === docs.length ? true : null });
+    all.checked = n > 0 && n === docs.length;
+    all.addEventListener('change', () => {
+      if (all.checked) for (const d of docs) st.picked.add(d.id);
+      else st.picked.clear();
+      rerender();
+    });
+    const del = h('button', { type: 'button', class: 'danger', text: '删除所选', disabled: n ? null : true });
+    del.disabled = !n;
+    del.addEventListener('click', async () => {
+      const ids = docs.filter((d) => st.picked.has(d.id)).map((d) => d.id);
+      if (!ids.length) return;
+      const uploads = docs.filter((d) => st.picked.has(d.id) && d.kind === 'upload').length;
+      if (!confirm(`删除选中的 ${ids.length} 条？无法恢复。${uploads ? `其中 ${uploads} 个上传文件的原文件也会一并删除。` : ''}由它们编入的 Wiki 页面会失去出处。`)) return;
+      del.disabled = true;
+      await act(async () => {
+        const r = await api('/api/kb/docs/batch-delete', { method: 'POST', body: { ids } });
+        toast(`已删除 ${r.deleted} 条${r.missing ? `，${r.missing} 条已不存在` : ''}`);
+        st.picking = false;
+        st.picked.clear();
+        loadTree().catch(() => {});
+        await loadList();
+      });
+      del.disabled = false;
+    });
+    return h(
+      'div',
+      { class: 'kb-pickbar' },
+      h('label', { class: 'check' }, all, ' 全选'),
+      h('span', { class: 'muted', text: `已选 ${n} 条` }),
+      h('span', { class: 'spacer' }),
+      del,
+      h('button', { type: 'button', class: 'ghost', text: '取消', onclick: () => ((st.picking = false), st.picked.clear(), rerender()) }),
     );
   }
 

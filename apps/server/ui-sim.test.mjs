@@ -1423,6 +1423,42 @@ assert.match($('kb-body').textContent, /编入中/);
 assert.equal(errs(), '');
 console.log('✓ 知识库页：目录树与条目列表');
 
+// 9.1b 批量删除：进入多选 → 勾选 / 全选 → 确认后一次请求；取消确认不请求；完成后退出多选
+{
+  let delBody = null;
+  routes['POST /api/kb/docs/batch-delete'] = (b) => ((delBody = b), { deleted: b.ids.length, missing: 0 });
+  const kbBtn = (t) => byText($('kb-body'), 'BUTTON', t)[0];
+  const rowBoxes = () => find($('kb-body'), (el) => el.tagName === 'INPUT' && el.attrs.type === 'checkbox' && el.attrs['data-id']);
+  const allBox = () => find($('kb-body'), (el) => el.tagName === 'INPUT' && el.attrs.type === 'checkbox' && el.attrs['aria-label'] === '全选')[0];
+  assert.equal(rowBoxes().length, 0, '默认不显示勾选框');
+  await kbBtn('批量删除').fire('click');
+  assert.equal(rowBoxes().length, 2, '进入多选后每行有勾选框');
+  assert.ok(kbBtn('删除所选').disabled, '没选时删除按钮不可用');
+  rowBoxes()[1].checked = true;
+  await rowBoxes()[1].fire('change');
+  assert.match($('kb-body').textContent, /已选 1 条/);
+  assert.ok(!kbBtn('删除所选').disabled);
+  allBox().checked = true;
+  await allBox().fire('change');
+  assert.ok(rowBoxes().every((b) => b.checked), '全选');
+  assert.match($('kb-body').textContent, /已选 2 条/);
+  ctx.confirm = (m) => (confirms.push(m), false);
+  await kbBtn('删除所选').fire('click');
+  await tick();
+  assert.equal(delBody, null, '取消确认不请求');
+  ctx.confirm = (m) => (confirms.push(m), true);
+  await kbBtn('删除所选').fire('click');
+  await tick();
+  assert.match(confirms.at(-1), /删除选中的 2 条/);
+  assert.deepEqual(delBody, { ids: [1, 2] });
+  assert.match($('toast').textContent, /已删除 2 条/);
+  assert.equal(rowBoxes().length, 0, '删除后退出多选');
+  await kbBtn('批量删除').fire('click');
+  await kbBtn('取消').fire('click');
+  assert.equal(rowBoxes().length, 0, '取消退出多选');
+  console.log('✓ 知识库：批量删除');
+}
+
 // 9.2 雷达条目「存入知识库」：建议目录 → 确认 → POST；409 打开已有条目
 routes['POST /api/kb/suggest'] = { path: '产品/竞品', folderId: 6, create: false, reason: '竞品资料' };
 routes['POST /api/kb/docs'] = (b) => ({ __status: 201, data: { doc: KB_DOC(40, { kind: 'item', item_id: b.itemId, folder_id: b.folderId, path: '产品/竞品' }) } });

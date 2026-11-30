@@ -33,6 +33,8 @@ const ENSURE_MAX = 500;
 const ENSURE_PATH_MAX = 400;
 const ENSURE_BODY_MAX = 1024 * 1024;
 const IDS_MAX = 100;
+/** 一次批量删除的条目上限（列表一页最多 500 条） */
+const BATCH_DELETE_MAX = 500;
 /** 笔记正文 20 万字：中文 3 字节/字，另留 JSON 转义余量 */
 const NOTE_BODY_MAX = 1024 * 1024;
 
@@ -297,6 +299,33 @@ async function route(deps: KbApiDeps, req: http.IncomingMessage, res: http.Serve
       throw e;
     }
     sendJson(res, 202, { doc: files.create(tmp, name, folder) });
+    return true;
+  }
+  // 批量删除：列表里勾选多条一次删掉；不存在的跳过并计数，上传文件在提交后再删
+  if (p === '/api/kb/docs/batch-delete' && method === 'POST') {
+    const body = await readJson(req, BODY_MAX);
+    const ids = body.ids;
+    if (!Array.isArray(ids) || !ids.length || ids.length > BATCH_DELETE_MAX || !ids.every((x) => Number.isSafeInteger(x) && (x as number) > 0)) {
+      throw new HttpError(400, `ids 应为 1–${BATCH_DELETE_MAX} 个条目 id`);
+    }
+    const storages: (string | null)[] = [];
+    let missing = 0;
+    db.exec('BEGIN');
+    try {
+      for (const id of new Set(ids as number[])) {
+        if (!db.prepare('SELECT 1 FROM kb_docs WHERE id = ?').get(id)) {
+          missing++;
+          continue;
+        }
+        storages.push(deleteDoc(db, id).storage);
+      }
+      db.exec('COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+    for (const s of storages) files.unlink(s);
+    sendJson(res, 200, { deleted: storages.length, missing });
     return true;
   }
   m = p.match(/^\/api\/kb\/docs\/(\d+)$/);
