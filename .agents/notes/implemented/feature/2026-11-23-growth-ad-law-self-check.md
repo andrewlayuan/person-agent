@@ -16,7 +16,7 @@ Status: implemented
   - 每条规则都有 `label`、`basis`、`reason`、`words`（词表摘要，供提示词和界面使用）、正则和替换建议。部分规则带 `unless`：同一段文本里只要出现条件词或出处词，整条规则在这段文本里就不报。易误报的说法用前瞻排除，例如「第一步」「最好先」「最大化」「唯一标识」。
   - 条款号只写文件头注释里列出的、核对过的条款（查询日期 2026-11-23）；`absolute` 和 `ai_overclaim` 没有直接对应的条款，只写法规名。
 - **命中**：同一位置有多条规则命中时，保留级别高的；级别相同时，保留跨度长的。位置按码点计算。命中的 `key` 格式为 `${rule}:${path}:${text}:${同字段内第几次出现}`。
-- **上下文** `contextFor`（[store.ts](../../../../packs/growth/store.ts)）读取关联合规产品最近一次的判定：问卷 `minors` 为 `maybe` / `mainly` 时，`minors` 为真；收费方式含 `paid` / `ads` / `commerce` 时，`paid` 为真（只影响生成提示词）。`ai` 的判断是看判定结果里有没有出现 `aigc_label`、`model_disclosure`、`genai_filing`、`genai_register` 中的任一项。没有关联产品、产品没判定过或已删除时，三个标志都为假。
+- **上下文** `contextFor`（[store.ts](../../../../packs/growth/store.ts)）读取关联合规产品最近一次的判定：问卷 `minors` 为 `maybe` / `mainly` 时，`minors` 为真；收费方式含 `paid` / `ads` / `commerce` 时，`paid` 为真（只影响生成提示词）。判定结果里 `aigc_label`、`model_disclosure`、`genai_filing`、`genai_register` 中任一项的等级不是 `na`（即「需要办」或「可能需要」）时，`ai` 为真。没有关联产品、产品没判定过或已删除时，三个标志都为假。
 - **样例集**：[fixtures.ts](../../../../packs/growth/fixtures.ts) 目前有 74 条，其中反例 30 条。`checker.test.ts` 要求每一条的命中集合（规则加原文）完全一致，总数不少于 60 条、反例不少于 25 条、每条规则至少 3 条正例。新增或修改规则时必须同步补样例。
 - **AI 复核**（[review.ts](../../../../packs/growth/review.ts)）：
   - 调用 `llm.chat`，参数为 `json: true`、`temperature 0.2`、`maxTokens 1500`。只让模型找词表查不到的语境问题，比如暗示疗效、变相贬低、制造焦虑、把功能写成承诺、虚构评价或数据；同时把本地已经命中的位置告诉它，避免重复。文案放在 `<copy>` 里，`unfence` 去掉其中的边界标签。
@@ -43,16 +43,17 @@ Status: implemented
 **每个新版本都继承上一版的复核。** 这是 spec 第 6.4 节的初版。回退写入的是目标版本的字段，所以 0ef0ceb 改为回退时继承目标版本的复核；生成的是新内容，不继承任何复核。
 
 **允许替换时重复提交同一个 `key`。** 0ef0ceb 之前，同一处会被替换两次，把文本改坏（store.test.ts「替换：同一个 key 提交两次 400，不改坏文本」）。
+**只看 AI 事项是否出现在判定结果里（16ea77a 起，到 `contextFor` 排除 `na` 事项的提交为止）。** `assess()` 会返回全部 17 个事项，包括判为 `na` 的，所以只要关联产品判定过，`ai` 就为真，不用 AI 的产品也会把「AI 能力夸大」升为「必须改」，与 spec 第 2.1 节「判定事项含……」的本意不符。现在只算等级不是 `na` 的事项（`store.test.ts`「合规上下文：只有判为需要办或可能需要的 AI 事项才算用到 AI」）。
 
 ## 影响
 
 收益：自查结果可复现、离线可用、不花钱，靠样例集防止规则回归；同一个词在不同产品下能按未成年人、AI 上下文调整级别；AI 复核的每条建议都能在原文里找到出处。
 
-代价：词表加正则必然有漏报和误报，`unless` 只要同一段文本里出现条件词就整条规则不报，判断比较粗。文案改动后，对不上前后文的保留要重新确认。每次读取投放（包括列表）都要对所有文案重新跑一遍自查。按当前代码，`assess()` 返回的是全部 17 个事项（含 `na`），所以只要关联的产品判定过，`ai` 就为真，`ai_overclaim` 对所有已判定的产品都是「必须改」。这与 spec 第 2.1 节「判定事项含……」的本意不一致。
+代价：词表加正则必然有漏报和误报，`unless` 只要同一段文本里出现条件词就整条规则不报，判断比较粗。文案改动后，对不上前后文的保留要重新确认。每次读取投放（包括列表）都要对所有文案重新跑一遍自查。`ai` 依赖备案判定的规则表：AI 相关事项的判定条件变了，「AI 能力夸大」的严重程度也会跟着变。
 
 ## 来源
 
 - spec：[2026-11-23-growth-copy-design.md](../../../../docs/superpowers/specs/2026-11-23-growth-copy-design.md) 第 1、2.1、5、6.2–6.4、7、10 节；计划：[2026-11-23-growth-copy.md](../../../../docs/superpowers/plans/2026-11-23-growth-copy.md)
-- 提交：63a8028、16ea77a、bf96642、73bffed、0ef0ceb、3d7ed31
+- 提交：63a8028、16ea77a、bf96642、73bffed、0ef0ceb、3d7ed31；`contextFor` 排除 `na` 事项的提交（`git log -S "i.level !== 'na'"`）
 - 代码：[checker.ts](../../../../packs/growth/checker.ts)（`RULE_DEFS`、`scan`、`check`、`carryKept`、`AI_NOTICE`）、[fixtures.ts](../../../../packs/growth/fixtures.ts)、[review.ts](../../../../packs/growth/review.ts)（`buildReviewMessages`、`cleanReview`）、[store.ts](../../../../packs/growth/store.ts)（`contextFor`、`writeRevision`、`replaceHits`、`keepHit`、`saveReview`）
 - 相关记录：[多平台文案](2026-11-23-growth-multi-platform-copy.md)、[备案判定](2026-11-20-rule-based-filing-assessment.md)

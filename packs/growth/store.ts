@@ -128,7 +128,8 @@ export function contextFor(db: DB, productId: number | null): Ctx {
   const list = (v: unknown) => (Array.isArray(v) ? v : v == null ? [] : [v]).map(String);
   return {
     minors: ['maybe', 'mainly'].includes(String(a.answers.minors)),
-    ai: a.result.items.some((i) => AI_ITEMS.has(i.id)),
+    // assess() 会返回全部事项（含判为 na 的），只算需要办或可能需要的
+    ai: a.result.items.some((i) => AI_ITEMS.has(i.id) && i.level !== 'na'),
     paid: list(a.answers.charge).some((v) => ['paid', 'ads', 'commerce'].includes(v)),
   };
 }

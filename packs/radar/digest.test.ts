@@ -100,6 +100,32 @@ test('generateDigest：条目不足不调模型；重新生成覆盖旧的；口
   done();
 });
 
+test('generateDigest：传了读者所在地时带进提示词，只用于判断关联；没传时提示词不变', async () => {
+  const { db, done } = tmpDb();
+  for (let i = 1; i <= 3; i++) add(db, i, 'llm');
+  const l = lensOf(db, 'tech');
+  const seen: Msg[][] = [];
+  await generateDigest(db, fakeLlm(seen), byId('llm'), l, 'tech', 1000);
+  const place = '<user_info>\n读者所在城市：杭州。\n</user_info>';
+  await generateDigest(db, fakeLlm(seen), byId('llm'), l, 'tech', 1000, place);
+  const [plain, withPlace] = [seen[0][1].content, seen[1][1].content];
+  assert.doesNotMatch(plain, /user_info|所在地/);
+  assert.ok(withPlace.includes(place));
+  assert.match(withPlace, /只用于判断与读者的关联/);
+  assert.equal(withPlace.replace(/\n下面是读者所在地[\s\S]*<\/user_info>\n/, ''), plain, '除所在地一段外与不带时逐字相同');
+  done();
+});
+
+test('refreshDigests：把读者所在地传给每个主题小结', async () => {
+  const { db, done } = tmpDb();
+  for (let i = 1; i <= 3; i++) add(db, i, 'llm');
+  for (let i = 1; i <= 3; i++) add(db, i, 'agent');
+  const seen: Msg[][] = [];
+  assert.equal(await refreshDigests(db, fakeLlm(seen), lensOf(db, 'tech'), 'tech', { place: '<user_info>\n读者所在城市：杭州。\n</user_info>' }), 2);
+  assert.ok(seen.every((m) => m[1].content.includes('读者所在城市：杭州')));
+  done();
+});
+
 test('refreshDigests：补缺、6 小时内不重做、有新条目且超过间隔才重做、force 全部重做；条目不足的主题跳过', async () => {
   const { db, done } = tmpDb();
   const T0 = Date.now() + 60_000; // 晚于下面插入的条目

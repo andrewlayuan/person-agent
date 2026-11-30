@@ -249,6 +249,23 @@ export function touchSkill(db: DB, id: number, hit: boolean, now = Date.now()): 
   db.prepare('UPDATE skills SET uses = uses + 1, hits = hits + ?, last_used_at = ? WHERE id = ?').run(hit ? 1 : 0, now, id);
 }
 
+const squash = (s: string): string => s.replace(/\s+/g, '').toLowerCase();
+
+/**
+ * 一轮模型调用成功后回报用到的技能：每个 uses + 1；输出里写出了技能名（忽略空白与大小写）才算被引用，hits + 1。
+ * 技能块要求模型用到某个方法时写出它的名称，见 context.ts 的 SKILL_INTRO。已删除的技能跳过。
+ */
+export function touchSkillsUsed(db: DB, ids: number[], output: string, now = Date.now()): void {
+  const text = squash(output);
+  const nameOf = db.prepare('SELECT name FROM skills WHERE id = ?');
+  for (const id of new Set(ids)) {
+    const r = nameOf.get(id) as { name: string } | undefined;
+    if (!r) continue;
+    const name = squash(r.name);
+    touchSkill(db, id, name.length > 0 && text.includes(name), now);
+  }
+}
+
 export function deleteSkill(db: DB, id: number): void {
   skillRow(db, id);
   db.prepare('DELETE FROM skills WHERE id = ?').run(id);

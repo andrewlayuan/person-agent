@@ -42,13 +42,21 @@ export class Radar {
   private analyzeContext?: () => string;
   /** 「我的关注」小结用的用户背景（画像、关注与决定的记忆） */
   private digestContext?: () => string;
+  /** 各主题小结用的读者所在地（只有城市与时区，不含记忆） */
+  private placeContext?: () => string;
 
-  constructor(db: DB, cfg: AppConfig, log: (s: string) => void = (s) => console.log(s), opts: { analyzeContext?: () => string; digestContext?: () => string } = {}) {
+  constructor(
+    db: DB,
+    cfg: AppConfig,
+    log: (s: string) => void = (s) => console.log(s),
+    opts: { analyzeContext?: () => string; digestContext?: () => string; placeContext?: () => string } = {},
+  ) {
     this.db = db;
     this.cfg = cfg;
     this.log = log;
     this.analyzeContext = opts.analyzeContext;
     this.digestContext = opts.digestContext;
+    this.placeContext = opts.placeContext;
     this.llm = new Llm(cfg.llm);
     this.reach = new Reach();
     this.topics = loadTopics();
@@ -126,6 +134,7 @@ export class Radar {
             log: this.log,
             focus,
             context: this.digestContext?.(),
+            place: this.placeContext?.(),
           });
           if (d) this.log(`  主题小结：更新 ${d} 项`);
         } catch (e) {

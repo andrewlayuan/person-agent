@@ -65,6 +65,17 @@ test('投放：校验、平台按顺序建空文案、合规上下文、产品�
   done();
 });
 
+test('合规上下文：只有判为需要办或可能需要的 AI 事项才算用到 AI；不用 AI 的产品 ai 为假', () => {
+  const { db, done } = setup();
+  const noAi = createProduct(db, { name: '记账本', description: 'd' });
+  assessAndMerge(db, noAi, { ...answers, ai_use: 'none', ai_media: [] }, []);
+  assert.deepEqual(contextFor(db, noAi), { minors: true, ai: false, paid: true });
+  const maybe = createProduct(db, { name: '海外模型助手', description: 'd' });
+  assessAndMerge(db, maybe, { ...answers, ai_use: 'foreign_api', ai_media: [] }, []);
+  assert.equal(contextFor(db, maybe).ai, true, '只有「可能需要」的 AI 事项也算');
+  done();
+});
+
 test('补加平台与删除：重复 409，删除投放连带文案', () => {
   const { db, done } = setup();
   const id = createCampaign(db, C, ['xhs']);

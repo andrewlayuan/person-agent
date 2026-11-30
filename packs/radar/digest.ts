@@ -75,8 +75,11 @@ const mmdd = (t: number): string => {
   return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
-/** 生成并保存某个主题的小结；条目不足时抛 DigestError，不调用模型 */
-export async function generateDigest(db: DB, llm: Llm, topic: Topic, lens: Lens, profile: string, now = Date.now()): Promise<DigestView> {
+/**
+ * 生成并保存某个主题的小结；条目不足时抛 DigestError，不调用模型。
+ * place 是读者所在地（`<user_info>` 块，只有城市与时区），只用于点明与读者所在地直接相关的内容；为空时提示词不变。
+ */
+export async function generateDigest(db: DB, llm: Llm, topic: Topic, lens: Lens, profile: string, now = Date.now(), place = ''): Promise<DigestView> {
   const rows = topicRows(db, topic.id, now);
   if (rows.length < DIGEST_LIMITS.minItems) {
     throw new DigestError(`「${topic.label}」近 ${DIGEST_LIMITS.windowDays} 天已分析的条目不足 ${DIGEST_LIMITS.minItems} 条，暂时无法总结`);
@@ -93,7 +96,7 @@ export async function generateDigest(db: DB, llm: Llm, topic: Topic, lens: Lens,
 1. 「## 本期小结」3-5 条，概括最重要的进展，每条一句话，句末用 [编号] 标注来源（可多个，如 [2][5]）。
 2. 「## 趋势分析」2-4 条：指出正在形成的方向、反复出现的信号或分歧，并说明${lens.angle}。每条都要有条目依据并标 [编号]；证据不足时写明「信号较弱」，不要预测具体数字或日期。
 ${topic.digestHint ? `补充要求：${topic.digestHint}。\n` : ''}使用纯文本：节标题以「## 」开头，条目以「- 」开头。不要输出任何 URL。
-
+${place ? `\n下面是读者所在地，只用于判断与读者的关联：与读者所在城市、省份或国家直接相关的条目，在对应那一条里点明；不要当作资讯来源，也不要为此增加条目。\n${place}\n` : ''}
 <items>
 ${list}
 </items>`,
@@ -203,7 +206,7 @@ function hasNewFocusItems(db: DB, focus: string[], since: number, now: number): 
 
 /**
  * 更新当前身份各主题的小结：没有小结的补上；已有的在「距上次超过 6 小时且有新条目」时重做；force 则全部重做。
- * 传了 focus（关注的主题）时顺带更新「我的关注」那张个人小结，ctx 是拼好的用户背景。
+ * 传了 focus（关注的主题）时顺带更新「我的关注」那张个人小结，ctx 是拼好的用户背景；place 是读者所在地，带进各主题小结。
  * 单个主题失败只记日志，不影响其它主题。返回成功更新的条目数（主题 + 我的关注）。
  */
 export async function refreshDigests(
@@ -211,7 +214,7 @@ export async function refreshDigests(
   llm: Llm,
   lens: Lens,
   profile: string,
-  opts: { force?: boolean; now?: number; log?: (s: string) => void; focus?: string[]; context?: string } = {},
+  opts: { force?: boolean; now?: number; log?: (s: string) => void; focus?: string[]; context?: string; place?: string } = {},
 ): Promise<number> {
   if (!llm.enabled) return 0;
   const now = opts.now ?? Date.now();
@@ -229,7 +232,7 @@ export async function refreshDigests(
       while (cursor < todo.length) {
         const t = todo[cursor++];
         try {
-          await generateDigest(db, llm, t, lens, profile, now);
+          await generateDigest(db, llm, t, lens, profile, now, opts.place ?? '');
           done++;
         } catch (e) {
           if (!(e instanceof DigestError)) log(`  主题小结失败（${t.label}）：${e instanceof Error ? e.message : e}`);

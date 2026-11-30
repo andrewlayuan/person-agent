@@ -13,11 +13,11 @@ import { recallWiki } from '../../packs/wiki/recall.ts';
 import { MemoryKeeper } from '../../packs/memory/consolidate.ts';
 import { SkillKeeper } from '../../packs/memory/crystallize.ts';
 import { resolveRefs, skillsFor, touchMemories, userContext } from '../../packs/memory/context.ts';
-import { touchSkill } from '../../packs/memory/skills.ts';
+import { touchSkillsUsed } from '../../packs/memory/skills.ts';
 import { paragraphDiff, recordEvent } from '../../packs/memory/events.ts';
 import type { EventInput } from '../../packs/memory/events.ts';
 import { hasSensitive } from '../../packs/memory/sensitive.ts';
-import { UserPrefsError, getUserPrefs, setUserPrefs, withUserInfo } from '../../packs/memory/user.ts';
+import { UserPrefsError, getUserPrefs, setUserPrefs, userInfoBlock, withUserInfo } from '../../packs/memory/user.ts';
 import { analyzeItem, translateItem, translateTitles, untranslatedTitles } from '../../packs/radar/analyze.ts';
 import { DigestError, FOCUS_DIGEST, generateDigest, generateFocusDigest, getDigest } from '../../packs/radar/digest.ts';
 import { GROUPS, collectOnce, loadSourceDefs } from '../../packs/radar/collect.ts';
@@ -48,10 +48,11 @@ import { handleGrowthApi } from './growth-api.ts';
 
 const cfg = loadConfig({ requireAuth: true });
 const db = openDb(cfg.dbPath);
-// 自动分析与主题小结的背景：读者所在地（城市、时区）+ 画像与记忆
+// 自动分析与「我的关注」小结的背景：读者所在地（城市、时区）+ 画像与记忆；各主题小结只带所在地
 const radar = new Radar(db, cfg, undefined, {
   analyzeContext: () => withUserInfo(getUserPrefs(db), userContext(db, 'analyze').text),
   digestContext: () => withUserInfo(getUserPrefs(db), userContext(db, 'digest').text),
+  placeContext: () => userInfoBlock(getUserPrefs(db)),
 });
 const skillKeeper = new SkillKeeper(db, radar.llm, { enabled: cfg.skillsEnabled, dailyCalls: cfg.skillDailyCalls });
 const keeper = new MemoryKeeper(db, radar.llm, { after: () => skillKeeper.notify() });
@@ -74,7 +75,7 @@ const pm = new PmAdvisor(
     used: (ids) => touchMemories(db, ids),
     kb: async (q) => recallWiki(db, q, (await kbExpander.expand(q)).terms),
     skills: cfg.skillsEnabled ? (q) => skillsFor(db, q) : undefined,
-    skillsUsed: (ids) => ids.forEach((id) => touchSkill(db, id, false)),
+    skillsUsed: (ids, output) => touchSkillsUsed(db, ids, output),
   },
   files,
 );
@@ -426,7 +427,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
         }
         return sendJson(res, 200, { digest });
       }
-      return sendJson(res, 200, { digest: await generateDigest(db, radar.llm, topic!, activeLens(), profile) });
+      return sendJson(res, 200, { digest: await generateDigest(db, radar.llm, topic!, activeLens(), profile, Date.now(), userInfoBlock(getUserPrefs(db))) });
     } catch (e) {
       if (e instanceof DigestError) throw new HttpError(400, e.message);
       throw e;

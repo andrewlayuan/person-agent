@@ -25,7 +25,7 @@ Status: implemented
 
 - **产品顾问**（[advisor.ts](../../../../packs/pm/advisor.ts)）：首版评审的 query 是需求原文，同时传 `excludeReview` 排除当前会话；追问的 query 是本轮输入加原始需求前 200 字。记忆、[技能](../feature/2026-11-23-skill-recall.md)和知识库三块依次拼在 system 提示词「## 关于你服务的用户」下，并要求「如与其过去的决定矛盾，明确指出」。用到的记忆 id、会话 id 写进 `pm_reviews`/`pm_messages` 的 `context_refs`，页面用 `resolveRefs` 显示「参考了 N 条记忆、M 次历史讨论」，已删除的显示「（已删除）」。hooks 抛错时按无上下文继续。
 - **条目分析**：自动采集时每批取一次（`Radar` 的 `analyzeContext`），手动分析时现取。上下文放在 `</item>` 之后，只用来给出 `relevance`（0–3）和 `relevance_zh`（≤120 字）；上下文为空时提示词和接入前逐字相同（有 fixture 测试），`relevance` 保持 NULL。
-- **「我的关注」小结**：用 `digest` 用途，自动刷新和手动生成都会带上。主题小结不带。这个用途原来叫 `brief`，用于简报；ef1e98a 去掉简报页后改名。
+- **「我的关注」小结**：用 `digest` 用途，自动刷新和手动生成都会带上。各主题小结不带记忆，只带读者所在地。这个用途原来叫 `brief`，用于简报；ef1e98a 去掉简报页后改名。
 - `main.ts` 用 `withUserInfo` 在 analyze/digest 两种用途的文本前再拼上读者所在地（`<user_info>` 块，只有城市和时区）。所以没有记忆、但填了城市的用户，条目分析也会给出 `relevance`。所在地属于个人信息，规则见[阅读语言与个人信息](../feature/2026-11-30-chinese-first-reading-language.md)。
 
 **使用计数**。`userContext` 不改数据。只有模型调用成功后，调用方才通过 `touchMemories` 给实际注入的记忆 `hits + 1` 并更新 `last_used_at`。产品顾问的计数时机是每轮成功后（`hooks.used`）；手动生成「我的关注」小结成功后也会计数。条目分析和自动小结不计数。

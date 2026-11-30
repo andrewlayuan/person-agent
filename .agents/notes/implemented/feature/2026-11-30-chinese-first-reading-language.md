@@ -22,9 +22,10 @@ Status: implemented
 
 **所在地参与相关度判断，称呼只用于界面。** `userInfoBlock` 只把城市和时区写成 `<user_info>` 块，并说明与读者所在城市、省份或国家直接相关的政策、楼市、本地市场与民生内容关联度更高；两项都没填时返回空串。`withUserInfo` 把这一块拼在记忆上下文前面，用在：
 - 条目分析：自动采集（`Radar` 的 `analyzeContext`）和手动「分析」（`safeContext('analyze')`）都带，只填了城市、没有任何记忆时也会给出 `relevance`；
-- 「我的关注」小结：自动刷新（`digestContext`）和手动生成（`safeContext('digest')`）都带。
+- 「我的关注」小结：自动刷新（`digestContext`）和手动生成（`safeContext('digest')`）都带；
+- 各主题小结：只带所在地块，不带记忆（`Radar` 的 `placeContext`、手动生成时直接传 `userInfoBlock`）。
 
-各主题的小结（`generateDigest`）不带任何用户背景。
+`npm run radar:run` / `npm run digest`（`apps/server/cli.ts`）与服务端用同样的拼法。
 
 ## 备选方案
 
@@ -46,7 +47,6 @@ Status: implemented
 - 分析后 `title_zh` 会被分析结果覆盖，同一条标题可能先后出现两种译法。
 - 个人信息只有一份，不按身份区分。
 - 改了城市后，已分析的条目不会重判相关度，要手动「分析」或「重新生成今日」。
-- README「个人信息」一节说主题小结也据所在地判断关联，代码里只有「我的关注」小结带所在地，以代码为准。
 
 ## 来源
 

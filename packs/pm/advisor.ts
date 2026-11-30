@@ -140,8 +140,8 @@ export interface AdvisorHooks {
   kb?: (query: string) => Promise<{ text: string; refs: KbRef[] }> | { text: string; refs: KbRef[] };
   /** 技能召回；advisor 本身不依赖记忆模块 */
   skills?: (query: string) => { text: string; ids: number[] };
-  /** 本轮成功完成后，回报实际注入提示词的技能 id */
-  skillsUsed?: (ids: number[]) => void;
+  /** 本轮成功完成后，回报实际注入提示词的技能 id 和本轮模型输出（用来判断技能是否被引用） */
+  skillsUsed?: (ids: number[], output: string) => void;
 }
 
 const clip = (s: string, n: number): string => {
@@ -381,7 +381,7 @@ export class PmAdvisor {
       this.db.prepare("UPDATE pm_reviews SET status='done', content=?, finished_at=?, updated_at=? WHERE id=?").run(clean, now, now, id);
       this.db.prepare("INSERT INTO pm_versions(review_id, n, created_at, source, content, note) VALUES (?, 1, ?, 'ai_initial', ?, ?)").run(id, now, clean, truncated ? TRUNC_NOTE : null);
     });
-    this.markUsed(ctx);
+    this.markUsed(ctx, clean);
     this.emit({
       kind: 'review_create',
       refId: id,
@@ -436,7 +436,7 @@ export class PmAdvisor {
     }
   }
 
-  private markUsed(ctx: { refs: ContextRefs } | null): void {
+  private markUsed(ctx: { refs: ContextRefs } | null, output: string): void {
     if (ctx?.refs.memories.length && this.hooks.used) {
       try {
         this.hooks.used(ctx.refs.memories);
@@ -446,7 +446,7 @@ export class PmAdvisor {
     }
     if (ctx?.refs.skills?.length && this.hooks.skillsUsed) {
       try {
-        this.hooks.skillsUsed(ctx.refs.skills);
+        this.hooks.skillsUsed(ctx.refs.skills, output);
       } catch (e) {
         this.log(`[pm] 更新技能使用次数失败：${e instanceof Error ? e.message : e}`);
       }
@@ -833,7 +833,7 @@ ${structure}
       }
       this.db.prepare('UPDATE pm_reviews SET updated_at=? WHERE id=?').run(now, id);
     });
-    this.markUsed(ctx);
+    this.markUsed(ctx, res.kind === 'revise' ? `${res.doc}\n${res.note}` : res.answer);
     const extra = added.length ? { skills: added } : {};
     const brief = clip(text.replace(/\s+/g, ' '), 80);
     this.emit(

@@ -20,6 +20,7 @@ import {
   restoreSkill,
   setPending,
   setSkillStatus,
+  touchSkillsUsed,
   updateSkill,
   validateSkill,
 } from './skills.ts';
@@ -160,5 +161,18 @@ test('画像版本：内容相同不写；差异小不写由调用方判断；�
   assert.equal(getProfile(db).content, '另一条路');
   assert.equal(listProfileVersions(db)[0].content, '另一条路', 'setProfile 也写版本');
   assert.deepEqual(statusOf(() => restoreProfile(db, 99)), { status: 404, message: '版本不存在' });
+  done();
+});
+
+test('touchSkillsUsed：每个技能 uses + 1；输出里写出技能名（忽略空白与大小写）才算命中；已删除的跳过', () => {
+  const { db, done } = setup();
+  const a = createSkill(db, S, { source: 'manual', status: 'active' });
+  const b = createSkill(db, { ...S, name: 'OKR 季度复盘检查清单' }, { source: 'manual', status: 'active' });
+  touchSkillsUsed(db, [a, b, 999], '按「周报起草与 整理流程」先列主线……另外参考 okr季度复盘检查清单。', 1000);
+  assert.deepEqual([getSkill(db, a).uses, getSkill(db, a).hits, getSkill(db, a).last_used_at], [1, 1, 1000]);
+  assert.deepEqual([getSkill(db, b).uses, getSkill(db, b).hits], [1, 1]);
+  touchSkillsUsed(db, [a, b], '这一轮只谈了定价，没有用到上面的方法。', 2000);
+  assert.deepEqual([getSkill(db, a).uses, getSkill(db, a).hits], [2, 1]);
+  assert.deepEqual([getSkill(db, b).uses, getSkill(db, b).hits], [2, 1]);
   done();
 });

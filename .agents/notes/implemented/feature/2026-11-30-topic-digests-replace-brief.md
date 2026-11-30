@@ -12,7 +12,7 @@ Status: implemented
 
 **数据**：`topic_digests` 表（迁移 19），主键 `(profile, topic)`，每个身份每个主题只存最新一份（`content`、`item_ids`、`created_at`）。「我的关注」用保留值 `topic = 'focus'`（`FOCUS_DIGEST`）。`briefs` 表不再读写，旧数据保留。
 
-**取材**（`packs/radar/digest.ts` 的 `DIGEST_LIMITS`）：近 7 天、该主题、已分析、未被归并、重要度 ≥ 2、来源启用中的条目，按重要度和时间取前 30 条；少于 3 条不生成、不调用模型。「我的关注」先取关注方向里相关度 ≥ 2 的，不足 3 条再补重要度 ≥ 4 的。提示词按当前身份的 `role` / `angle` 写口吻；「我的关注」另带用户背景（画像、记忆等）。
+**取材**（`packs/radar/digest.ts` 的 `DIGEST_LIMITS`）：近 7 天、该主题、已分析、未被归并、重要度 ≥ 2、来源启用中的条目，按重要度和时间取前 30 条；少于 3 条不生成、不调用模型。「我的关注」先取关注方向里相关度 ≥ 2 的，不足 3 条再补重要度 ≥ 4 的。提示词按当前身份的 `role` / `angle` 写口吻；「我的关注」另带用户背景（读者所在地、画像、记忆等）；各主题小结只带读者所在地（`<user_info>`，只有城市和时区，没填时提示词不变），用来点明与读者所在地直接相关的条目。
 
 **更新时机**：每轮采集流程的最后一步 `refreshDigests`，排在主题校准之后。没有小结的主题补上；已有的在"距上次 ≥ 6 小时且之后有新条目"时重做；一轮最多 3 个主题并行，每个主题一次模型调用，单个失败只记日志。卡片上可以手动「更新」/「生成」（不受 6 小时限制，同一主题同时只跑一个）；「重新生成今日」以 `force` 全部重做；`npm run digest` 在命令行重做当前身份的全部小结。修改「我的关注」的主题或阈值时，删除当前身份的 `focus` 小结，等下一轮或手动重新生成。
 
@@ -26,6 +26,8 @@ Status: implemented
 
 **改了关注方向后保留旧的「我的关注」卡片。** `main.ts` 的注释写明：关注方向变了，旧小结"不再对路"，所以直接删掉，让下一轮或手动生成重做。
 
+**各主题小结不带读者所在地（`ef1e98a` 起，到加入 `placeContext` 的提交为止）。** `generateDigest` 不接收任何用户背景，但 `ef1e98a` 和 `42737e5` 两版 README 都写明城市和时区会带进主题小结，`42737e5` 的提交说明也写的是「各类小结」。现在通过 `refreshDigests` 的 `place` 和 `Radar` 的 `placeContext` 传入，手动生成与 CLI 同样带上。只带所在地、不带记忆，因为主题小结是这个身份下所有内容的概括，不是个人小结。
+
 ## 影响
 
 收益：小结跟着主题和身份走，切换身份不会读到别的口径；不需要手动点生成，每轮采集后自动补齐；6 小时间隔加"有新条目才重做"让每个主题每天自动生成最多 4 次。
@@ -34,11 +36,12 @@ Status: implemented
 - 每个身份的主题数（加 4 个通用主题）决定了每轮可能的模型调用数；第一次进入某个身份时要等一轮采集或手动生成。
 - 只保留最新一份，没有历史小结可以回看；旧 `briefs` 数据仍在库里但界面和 MCP 都读不到。
 - 少于 3 条的主题始终没有卡片。
+- 小结里的所在地是生成时的值：改了城市后，已有的主题小结要等下一次重做（有新条目且超过 6 小时）或手动生成才会更新。
 - 失去了"一篇读完今天全部要点"的形态，跨主题的全局视角要靠「我的关注」或逐个主题查看。
 
 ## 来源
 
-- 提交：`962783f`（整体简报 `briefs`）、`8dada70`（简报并入「情报」菜单的子标签）、`ef1e98a`（主题小结取代简报、`topic_digests`、迁移 19、`radar_digest`）
+- 提交：`962783f`（整体简报 `briefs`）、`8dada70`（简报并入「情报」菜单的子标签）、`ef1e98a`（主题小结取代简报、`topic_digests`、迁移 19、`radar_digest`）；加入 `placeContext` 的提交（`git log -S placeContext`，主题小结带读者所在地）
 - README：「我的关注」一节的"主题小结与趋势"
 - 代码：[packs/radar/digest.ts](../../../../packs/radar/digest.ts)、[packs/radar/service.ts](../../../../packs/radar/service.ts)（「主题小结」阶段）、[apps/server/main.ts](../../../../apps/server/main.ts)（`/api/digest`、`/api/prefs/interests`）、[apps/server/cli.ts](../../../../apps/server/cli.ts)、[mcp/opc-radar/server.ts](../../../../mcp/opc-radar/server.ts)（`radar_digest`）、[packages/core/db.ts](../../../../packages/core/db.ts)（迁移 19）、[packs/radar/digest.test.ts](../../../../packs/radar/digest.test.ts)
 - 相关记录：[职业身份决定信息源、主题与分析口径](2026-11-26-career-profiles.md)、[情报雷达管线](../architecture/2026-11-10-radar-pipeline-egress-mcp.md)

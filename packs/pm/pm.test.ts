@@ -918,6 +918,7 @@ const SKB = '<skills>\n[1] 周报起草与整理流程\n</skills>';
 test('技能：技能块在记忆之后、知识库之前；context_refs 记 skills；每轮成功后 skillsUsed 回报一次', async () => {
   const systems: string[] = [];
   const used: number[][] = [];
+  const outs: string[] = [];
   const queries: string[] = [];
   const { advisor, done } = setup(
     { chat: (m) => (systems.push(m[0].content), fakeTurn(m)) },
@@ -925,7 +926,7 @@ test('技能：技能块在记忆之后、知识库之前；context_refs 记 ski
       context: () => ({ text: CTX, memoryIds: [3], reviewIds: [] }),
       skills: (q) => (queries.push(q), { text: SKB, ids: [7] }),
       kb: () => ({ text: KB, refs: KB_REFS }),
-      skillsUsed: (ids) => used.push(ids),
+      skillsUsed: (ids, out) => (used.push(ids), outs.push(out)),
     },
   );
   const id = await doneReview(advisor);
@@ -937,6 +938,8 @@ test('技能：技能块在记忆之后、知识库之前；context_refs 记 ski
   assert.ok(systems[1].includes(SKB));
   assert.deepEqual(advisor.get(id)!.messages[1].context_refs, { memories: [3], reviews: [], skills: [7], kb: KB_REFS });
   assert.deepEqual(used, [[7], [7]]);
+  assert.ok(outs[0].includes('首版'), '首版评审回报模型输出的文档');
+  assert.ok(outs[1].includes('改写版') && outs[1].includes('改了定价'), '改写回报新文档与变更说明');
   assert.deepEqual(queries, ['给团队做一个周报自动生成工具', '把定价改成年费\n给团队做一个周报自动生成工具']);
   done();
 });
