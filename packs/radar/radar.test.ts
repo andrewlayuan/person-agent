@@ -29,6 +29,8 @@ test('主题匹配：短词按整词；技术身份的六个主题与四个通�
   assert.ok(m.match('A personal AI assistant that remembers everything').includes('personal-ai'));
   assert.ok(m.match('A股、港股集体收涨，纳指创新高').includes('gen-stock'));
   assert.ok(m.match('10 月商品房销售下滑，楼市仍在探底').includes('gen-property'));
+  assert.ok(m.match('2026年10月份70个大中城市商品住宅销售价格变动情况').includes('gen-property'));
+  assert.ok(m.match('中国人民银行有关部门负责人就《人民币存贷款利率管理规定》答记者问').includes('gen-cn-policy'));
   assert.ok(m.match('国务院常务会议部署新一轮政策').includes('gen-cn-policy'));
   assert.ok(m.match('Trump signs executive order on tariffs').includes('gen-us-policy'));
 });
@@ -107,4 +109,24 @@ test('sources.json：网信办两个栏目登记为 page-list、合规监管分�
     assert.deepEqual([d.kind, d.grp, d.lang], ['page-list', 'reg', 'zh']);
     assert.equal(new URL(d.url).hostname, 'www.cac.gov.cn');
   }
+});
+
+test('sources.json：政策与楼市的官方、专业媒体源登记为通用源，各归一组', () => {
+  const defs = JSON.parse(fs.readFileSync(new URL('./sources.json', import.meta.url), 'utf8')).sources;
+  const want: Record<string, [string, string]> = {
+    'gov-zhengce': ['page-list', 'gen-cn-policy'],
+    'ndrc-xwfb': ['page-list', 'gen-cn-policy'],
+    'mof-news': ['page-list', 'gen-cn-policy'],
+    'stats-release': ['page-list', 'gen-property'],
+    'yicai-property': ['page-list', 'gen-property'],
+    'jiemian-property': ['page-list', 'gen-property'],
+    'cnbc-realestate': ['feed', 'gen-property'],
+    'redfin-news': ['feed', 'gen-property'],
+  };
+  for (const [id, [kind, topic]] of Object.entries(want)) {
+    const d = defs.find((x: { id: string }) => x.id === id);
+    assert.ok(d, id);
+    assert.deepEqual([d.kind ?? 'feed', d.profiles, d.topics], [kind, ['*'], [topic]], id);
+  }
+  assert.ok(!defs.some((d: { url: string }) => new URL(d.url).hostname === 'www.pbc.gov.cn'), '人民银行 robots.txt 禁止抓取，不登记');
 });

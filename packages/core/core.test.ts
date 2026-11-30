@@ -109,3 +109,48 @@ test('parsePageList：网信办列表页，无引号 href、title 属性、东�
   assert.equal(r[1].title, '关于 印发 办法的通知');
   assert.equal(r[1].publishedAt, Date.UTC(2026, 10, 7, 16));
 });
+
+test('parsePageList：TRS 与政府网路径、表格布局、标题标签、不带年份的日期', () => {
+  const trs = parsePageList(
+    `<div class="list-content"><ul><li>
+      <a class="fl pc_1600" href="./202611/t20261130_1965955.html" title='2026年11月中国采购经理指数运行情况'>2026年11月…</a>
+      <a class="fl pchide" href="./202611/t20261130_1965955.html">2026年11月中国采购经理指数运行情况</a><span>2026-11-30</span></li>
+      <li><a href="http://kjs.mof.gov.cn/zhengcejiedu/202611/t20261126_4005500.htm" title="子站">子站</a></li>
+      <li><a href="./" title="新闻发布">新闻发布</a></li></ul></div>`,
+    'https://www.stats.gov.cn/sj/zxfb/',
+  );
+  assert.deepEqual(trs.map((e) => [e.url, e.title, e.publishedAt]), [
+    ['https://www.stats.gov.cn/sj/zxfb/202611/t20261130_1965955.html', '2026年11月中国采购经理指数运行情况', Date.UTC(2026, 10, 29, 16)],
+  ]);
+  const gov = parsePageList(
+    `<ul><li> <a href="./202611/content_7086080.htm" target="_blank"> 某条例 </a> <span> 2026-11-15 </span> </li>
+      <li> <a href="https://www.gov.cn/zhengce/content/202611/content_7085661.htm"> 基金会管理条例 </a> <span> 2026-11-10 </span> </li>
+      <li><a href="https://www.gov.cn/home/2023-03/29/content_5748953.htm">导航</a></li></ul>`,
+    'https://www.gov.cn/zhengce/',
+  );
+  assert.deepEqual(gov.map((e) => [e.url, e.publishedAt]), [
+    ['https://www.gov.cn/zhengce/202611/content_7086080.htm', Date.UTC(2026, 10, 14, 16)],
+    ['https://www.gov.cn/zhengce/content/202611/content_7085661.htm', Date.UTC(2026, 10, 9, 16)],
+  ]);
+  const pbc = parsePageList(
+    `<table><tr><td><font><a href="/goutongjiaoliu/113456/113469/2026112718161199485/index.html" title="发布金融稳定报告">发布…</a></font><span>2026-11-27</span></td></tr></table>
+     <a href="/goutongjiaoliu/113456/113469/index.html">栏目首页</a>`,
+    'https://www.pbc.gov.cn/goutongjiaoliu/113456/113469/index.html',
+  );
+  assert.deepEqual(pbc.map((e) => [e.title, e.publishedAt]), [['发布金融稳定报告', Date.UTC(2026, 10, 26, 16)]]);
+  const now = Date.UTC(2027, 0, 3, 4);
+  const media = parsePageList(
+    `<a href="/news/103455952.html"><div class="m-list"><img src="x.jpg"><div class="common"><h2>金茂拿下深圳宅地</h2><p>溢价近49%。</p>
+       <span class="news_hot">135</span> <span>12-26 21:09</span></div></div></a>
+     <a href="/news/103455953.html"><h2>元旦楼市</h2><span>01-02 08:30</span></a>
+     <a href="/news/103455954.html" title=""><img src="y.jpg"></a>
+     <a href="/news/103455954.html"><h3>没有日期</h3></a>`,
+    'https://www.yicai.com/news/loushi/',
+    now,
+  );
+  assert.deepEqual(media.map((e) => [e.title, e.publishedAt]), [
+    ['金茂拿下深圳宅地', Date.UTC(2026, 11, 26, 13, 9)],
+    ['元旦楼市', Date.UTC(2027, 0, 2, 0, 30)],
+    ['没有日期', undefined],
+  ]);
+});

@@ -207,19 +207,46 @@ const attrOf = (attrs: string, name: string): string | null => {
   const m = ATTR(name).exec(attrs);
   return m ? (m[1] ?? m[2] ?? m[3] ?? '') : null;
 };
-const ARTICLE_PATH = /^\/\d{4}-\d{2}\/\d{2}\/c_\d+\.htm$/;
+/** 文章链接的路径格式；dated 的前三个分组是年、月、日 */
+const ARTICLE_PATHS: { re: RegExp; dated: boolean }[] = [
+  // 网信办：/2026-11/10/c_123.htm
+  { re: /^\/(\d{4})-(\d{2})\/(\d{2})\/c_\d+\.htm$/, dated: true },
+  // TRS 发布系统（统计局、发改委、财政部）：/sj/zxfb/202611/t20261126_123.html
+  { re: /^(?:\/[\w-]+)*\/\d{6}\/t(\d{4})(\d{2})(\d{2})_\d+\.s?html?$/, dated: true },
+  // 人民银行：/goutongjiaoliu/113456/113469/2026112718161199485/index.html
+  { re: /^(?:\/[\w-]+)*\/(\d{4})(\d{2})(\d{2})\d{6,}\/index\.html$/, dated: true },
+  // 中国政府网 /zhengce/content/202611/content_7085661.htm（路径只有年月，日期取列表里的）
+  { re: /^(?:\/[\w-]+)*\/\d{6}\/content_\d+\.htm$/, dated: false },
+  // 第一财经 /news/103426262.html、界面 /article/15378886.html（路径不带日期）
+  { re: /^\/(?:news|article)\/\d{6,}\.html$/, dated: false },
+];
+const CN_OFFSET = 8 * 3600_000;
+const FULL_DATE = /(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})/;
+const SHORT_DATE = /(?<![\d/-])(\d{1,2})[-/](\d{1,2})\s+(\d{1,2}):(\d{2})/;
+
+const stripTags = (s: string) => decodeEntities(s.replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
+
+/** 链接附近的发布日期（东八区）：完整日期按零点；「11-06 22:03」这类不带年份的按今年，晚于现在两天以上算去年 */
+function nearbyDate(text: string, now: number): number | undefined {
+  const f = FULL_DATE.exec(text);
+  if (f) return Date.UTC(+f[1], +f[2] - 1, +f[3]) - CN_OFFSET;
+  const s = SHORT_DATE.exec(text);
+  if (!s || +s[1] < 1 || +s[1] > 12 || +s[2] < 1 || +s[2] > 31) return undefined;
+  const year = new Date(now + CN_OFFSET).getUTCFullYear();
+  const at = (y: number) => Date.UTC(y, +s[1] - 1, +s[2], +s[3], +s[4]) - CN_OFFSET;
+  return at(year) > now + 2 * 86400_000 ? at(year - 1) : at(year);
+}
 
 /**
- * 政府网站文章列表页（如网信办栏目页）：逐个 <li> 取第一个链接。
- * 只保留与列表页同域名、路径形如 /YYYY-MM/DD/c_数字.htm 的文章链接；日期取 <li> 内第一个 YYYY-MM-DD，按东八区零点。
+ * 网站文章列表页（政府栏目页、媒体频道页）：逐个链接检查，只保留与列表页同域名、路径符合 ARTICLE_PATHS 的文章链接，重复的去掉。
+ * 标题依次取 title 属性、链接里的标题标签、链接文字。日期优先取路径里的日期（东八区零点），
+ * 没有时取链接开头往后约 600 字符内的第一个日期。
  */
-export function parsePageList(html: string, pageUrl: string): FeedEntry[] {
+export function parsePageList(html: string, pageUrl: string, now = Date.now()): FeedEntry[] {
   const base = new URL(pageUrl);
   const seen = new Set<string>();
   const out: FeedEntry[] = [];
-  for (const li of html.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)) {
-    const a = /<a\b([^>]*)>([\s\S]*?)<\/a>/i.exec(li[1]);
-    if (!a) continue;
+  for (const a of html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
     const href = attrOf(a[1], 'href');
     if (!href) continue;
     let u: URL;
@@ -228,16 +255,27 @@ export function parsePageList(html: string, pageUrl: string): FeedEntry[] {
     } catch {
       continue;
     }
-    if ((u.protocol !== 'https:' && u.protocol !== 'http:') || u.hostname !== base.hostname || !ARTICLE_PATH.test(u.pathname)) continue;
+    if ((u.protocol !== 'https:' && u.protocol !== 'http:') || u.hostname !== base.hostname) continue;
+    let kind: (typeof ARTICLE_PATHS)[number] | undefined;
+    let m: RegExpExecArray | null = null;
+    for (const p of ARTICLE_PATHS) {
+      m = p.re.exec(u.pathname);
+      if (m) {
+        kind = p;
+        break;
+      }
+    }
+    if (!kind || !m) continue;
     const url = `${base.protocol}//${u.host}${u.pathname}`;
     if (seen.has(url)) continue;
-    const norm = (s: string) => decodeEntities(s.replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
-    const title = norm(attrOf(a[1], 'title') ?? '') || norm(a[2]);
+    const heading = /<h[1-6]\b[^>]*>([\s\S]*?)<\/h[1-6]>/i.exec(a[2]);
+    const title = stripTags(attrOf(a[1], 'title') ?? '') || (heading ? stripTags(heading[1]) : '') || stripTags(a[2]);
     if (!title) continue;
     seen.add(url);
-    const d = /(\d{4})-(\d{2})-(\d{2})/.exec(li[1].replace(/<a\b[^>]*>/gi, ''));
-    const publishedAt = d ? Date.UTC(+d[1], +d[2] - 1, +d[3]) - 8 * 3600_000 : undefined;
-    out.push({ title, url, ...(publishedAt !== undefined ? { publishedAt } : {}), content: '' });
+    const publishedAt = kind.dated
+      ? Date.UTC(+m[1], +m[2] - 1, +m[3]) - CN_OFFSET
+      : nearbyDate(stripTags(html.slice(a.index, a.index + a[0].length + 600)), now);
+    out.push({ title: title.slice(0, 300), url, ...(publishedAt !== undefined ? { publishedAt } : {}), content: '' });
   }
   return out;
 }

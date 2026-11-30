@@ -8,10 +8,10 @@ Status: implemented
 
 ## 决策
 
-- 新增信息源类型 `page-list`。解析器是 [feed.ts](../../../../packages/core/feed.ts) 里的 `parsePageList(html, pageUrl)`：
-  - 逐个 `<li>` 取第一个链接。只收 http(s) 链接，而且主机名必须与列表页相同、路径必须匹配 `/YYYY-MM/DD/c_数字.htm`；重复的链接去掉。
-  - 标题优先取 `title` 属性，没有就取链接文字（去掉标签、解码实体）。
-  - 日期取 `<li>` 里第一个 `YYYY-MM-DD`，按东八区零点计算。
+- 新增信息源类型 `page-list`。解析器是 [feed.ts](../../../../packages/core/feed.ts) 里的 `parsePageList(html, pageUrl, now?)`：
+  - 逐个 `<a>` 检查（最初是逐个 `<li>` 取第一个链接，2026-11-30 为了接入表格布局的列表页改成逐个链接）。只收 http(s) 链接，而且主机名必须与列表页相同、路径必须匹配 `ARTICLE_PATHS` 里的一种：网信办 `/YYYY-MM/DD/c_数字.htm`、TRS 发布系统 `/YYYYMM/tYYYYMMDD_数字.html`、中国政府网 `/YYYYMM/content_数字.htm`、人民银行式 `/YYYYMMDD+时间戳/index.html`、媒体 `/news|article/数字.html`；重复的链接去掉。
+  - 标题依次取 `title` 属性、链接里的 `<h1>`–`<h6>`、链接文字（去掉标签、解码实体），最多 300 字。
+  - 日期优先取路径里的年月日（东八区零点）；路径不带日期时，取链接开头往后约 600 字符内的第一个日期，「11-06 22:03」这类不带年份的按今年算，晚于现在两天以上算去年。
   - `content` 留空。正文由已有的正文补全（[enrich.ts](../../../../packs/radar/enrich.ts)）在通过公网与 robots 检查后读取。
 - [collect.ts](../../../../packs/radar/collect.ts) 的 `parseEntries` 按信息源类型分派解析器。`page-list` 一条都没解析出来时抛出「页面结构可能已变化（未解析到文章链接）」，作为采集错误显示，不会静默返回空结果。列表页本身照常经 `politeFetch` 抓取。
 - [sources.json](../../../../packs/radar/sources.json) 内置两个源：`cac-wxfb`（网信发布）和 `cac-zcfg`（政策法规），都是 `grp: "reg"`、`maxItems: 20`。`GROUPS` 新增 `reg: '合规监管'`。这两个源上的 `profiles` 字段是后来职业档案功能加的，不属于本决策。
@@ -25,7 +25,11 @@ Status: implemented
 
 收益：不需要站点提供订阅源；同样结构的栏目，加一条配置就能接入。链接过滤很严，列表页里混进来的栏目页、站外链接和 `javascript:` 链接都会被丢掉。
 
-代价：解析规则绑死在网信办当前的 HTML 结构和文章 URL 格式上，网站改版后会报「页面结构可能已变化」，只能改代码。其他政府网站要先核对页面结构才能加（spec 第 9 节）。列表页不带正文，要再抓一次文章页。
+代价：解析规则绑死在这几种 URL 格式上，网站改版后会报「页面结构可能已变化」，只能改代码。新网站要先核对页面结构才能加（spec 第 9 节）。列表页不带正文，要再抓一次文章页。逐个链接检查会把列表页侧栏、页脚里同格式的链接一起收进来（如统计局页脚的「服务条款」），靠发布日期窗口和分析重要度过滤。
+
+## 相关记录
+
+- [通用维度的政策与楼市信息源](2026-11-30-general-policy-property-sources.md)：用 `page-list` 接入政府网站和地产媒体。
 
 ## 来源
 
