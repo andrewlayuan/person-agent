@@ -17,13 +17,14 @@ import { touchSkill } from '../../packs/memory/skills.ts';
 import { paragraphDiff, recordEvent } from '../../packs/memory/events.ts';
 import type { EventInput } from '../../packs/memory/events.ts';
 import { hasSensitive } from '../../packs/memory/sensitive.ts';
-import { UserPrefsError, getUserPrefs, setUserPrefs, userInfoLine } from '../../packs/memory/user.ts';
+import { UserPrefsError, getUserPrefs, setUserPrefs, withUserInfo } from '../../packs/memory/user.ts';
 import { analyzeItem, translateItem, translateTitles, untranslatedTitles } from '../../packs/radar/analyze.ts';
 import { DigestError, FOCUS_DIGEST, generateDigest, generateFocusDigest, getDigest } from '../../packs/radar/digest.ts';
-import { GROUPS, collectOnce } from '../../packs/radar/collect.ts';
+import { GROUPS, collectOnce, loadSourceDefs } from '../../packs/radar/collect.ts';
 import { SourceInputError, parseSourceInput, updateCustomSource } from '../../packs/radar/custom.ts';
 import type { SourceInput } from '../../packs/radar/custom.ts';
 import { ProfileError, activeProfile, applyProfile, getActiveProfile, lensFor, listProfiles, topicsOfProfile, withProfileFlag } from '../../packs/radar/profiles.ts';
+import { isGeneral } from '../../packs/radar/profile-id.ts';
 import type { Lens, Topic } from '../../packs/radar/text.ts';
 import { enrichItem } from '../../packs/radar/enrich.ts';
 import { MAX_ADD, MAX_REVIEW_SKILLS, MAX_SELECTED, PmAdvisor, PmError } from '../../packs/pm/advisor.ts';
@@ -47,13 +48,10 @@ import { handleGrowthApi } from './growth-api.ts';
 
 const cfg = loadConfig({ requireAuth: true });
 const db = openDb(cfg.dbPath);
+// 自动分析与主题小结的背景：读者所在地（城市、时区）+ 画像与记忆
 const radar = new Radar(db, cfg, undefined, {
-  analyzeContext: () => userContext(db, 'analyze').text,
-  digestContext: () => {
-    const info = userInfoLine(getUserPrefs(db));
-    const text = userContext(db, 'digest').text;
-    return info && text ? `${info}\n${text}` : info || text;
-  },
+  analyzeContext: () => withUserInfo(getUserPrefs(db), userContext(db, 'analyze').text),
+  digestContext: () => withUserInfo(getUserPrefs(db), userContext(db, 'digest').text),
 });
 const skillKeeper = new SkillKeeper(db, radar.llm, { enabled: cfg.skillsEnabled, dailyCalls: cfg.skillDailyCalls });
 const keeper = new MemoryKeeper(db, radar.llm, { after: () => skillKeeper.notify() });
@@ -195,10 +193,11 @@ function record(input: EventInput | (() => EventInput | null)): void {
   }
 }
 
-/** 上下文计算出错时按无上下文继续 */
+/** 手动分析 / 手动生成小结用的背景（同样带上读者所在地）；上下文计算出错时按无上下文继续 */
 function safeContext(purpose: 'analyze' | 'digest'): { text: string; memoryIds: number[] } {
   try {
-    return userContext(db, purpose);
+    const c = userContext(db, purpose);
+    return { text: withUserInfo(getUserPrefs(db), c.text), memoryIds: c.memoryIds };
   } catch (err) {
     console.error('[memory] 读取用户上下文失败', err);
     return { text: '', memoryIds: [] };
@@ -217,6 +216,14 @@ function activeTopics(): Topic[] {
 
 function activeLens(): Lens {
   return lensFor(db, radar.topics);
+}
+
+/** 动态的范围：own = 身份自己的源（排除通用源）；general = 通用源 + 打了通用主题的条目；其它值不限 */
+function scopeFilter(scope: string | null): { excludeSources?: string[]; anyOf?: { sources: string[]; topics: string[] } } {
+  if (scope !== 'own' && scope !== 'general') return {};
+  const sources = loadSourceDefs().filter(isGeneral).map((d) => d.id);
+  if (scope === 'own') return { excludeSources: sources };
+  return { anyOf: { sources, topics: activeTopics().filter(isGeneral).map((t) => t.id) } };
 }
 
 function itemTitle(it: { title: string; title_zh: string | null }): string {
@@ -259,7 +266,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
 
   if (p === '/api/meta' && method === 'GET') {
     return sendJson(res, 200, {
-      topics: activeTopics().map((t) => ({ id: t.id, label: t.label })),
+      topics: activeTopics().map((t) => ({ id: t.id, label: t.label, general: isGeneral(t) })),
       profile: (({ id, name, who, focus, why }) => ({ id, name, who, focus, why }))(activeProfile(db)),
       groups: GROUPS,
       llm: { enabled: radar.llm.enabled, model: cfg.llm.model },
@@ -304,6 +311,8 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       relevant: s.get('rel') === '1',
       before: intParam(s.get('before'), 0, Number.MAX_SAFE_INTEGER),
       limit: intParam(s.get('limit'), 1, 100) ?? 30,
+      // scope=own：只看身份自己的源与自定义源；scope=general：通用源的条目 + 打了通用主题的条目（「全部通用」）
+      ...scopeFilter(s.get('scope')),
     });
     return sendJson(res, 200, { items });
   }

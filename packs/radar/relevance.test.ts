@@ -12,6 +12,7 @@ import { syncSources } from './collect.ts';
 import { topicsOfProfile } from './profiles.ts';
 import { listItems } from './query.ts';
 import { loadTopics } from './text.ts';
+import { withUserInfo } from '../memory/user.ts';
 
 const FIX = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
 const topics = loadTopics();
@@ -72,7 +73,7 @@ test('analyzeItem：有 ctx 时 prompt 含 <user_context> 与 relevance 说明�
   const seen: Msg[][] = [];
   await analyzeItem(db, fakeLlm({ ...ANALYSIS, relevance: 2, relevance_zh: '关'.repeat(200) }, seen), topics, id, CTX);
   const p = seen[0][1].content;
-  assert.match(p, /"importance": 1-5 的整数[^\n]*,\n {2}"relevance": 0-3 的整数（与该用户当前项目\/关注的关联：0 无关，3 直接相关）,\n {2}"relevance_zh": "一句话说明关联，0 分时为空字符串"\n\}/);
+  assert.match(p, /"importance": 1-5 的整数[^\n]*,\n {2}"relevance": 0-3 的整数（与该用户当前项目、关注或所在地的关联：0 无关，3 直接相关）,\n {2}"relevance_zh": "一句话说明关联，0 分时为空字符串"\n\}/);
   assert.ok(p.indexOf('</item>') < p.indexOf('<user_context>'));
   assert.deepEqual(rel(db, id), { relevance: 2, relevance_zh: '关'.repeat(120) });
   for (const [r, zh, want] of [
@@ -84,6 +85,21 @@ test('analyzeItem：有 ctx 时 prompt 含 <user_context> 与 relevance 说明�
     await analyzeItem(db, fakeLlm({ ...ANALYSIS, relevance: r, relevance_zh: zh }, seen), topics, id, CTX);
     assert.deepEqual(rel(db, id), want);
   }
+  done();
+});
+
+test('analyzeItem：只填了所在城市、没有记忆时也判断相关度，所在地块放在 </item> 之后', async () => {
+  const { db, done } = tmpDb();
+  const id = item(db, 1);
+  const seen: Msg[][] = [];
+  const ctx = withUserInfo({ name: '老王', lang: 'zh', city: '深圳', timezone: '' }, '');
+  await analyzeItem(db, fakeLlm({ ...ANALYSIS, relevance: 3, relevance_zh: '深圳楼市新政' }, seen), topics, id, ctx);
+  const p = seen[0][1].content;
+  assert.match(p, /"relevance": 0-3 的整数/);
+  assert.ok(p.indexOf('</item>') < p.indexOf('<user_info>'));
+  assert.match(p, /读者所在城市：深圳/);
+  assert.ok(!p.includes('老王'), '称呼不进提示词');
+  assert.deepEqual(rel(db, id), { relevance: 3, relevance_zh: '深圳楼市新政' });
   done();
 });
 

@@ -60,6 +60,26 @@ test('查询：过滤、全文检索与 SQL 特殊字符安全', () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('查询范围：excludeSources 排除通用源；anyOf = 来自通用源或打了通用主题（未打主题的通用源条目也在）', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opc-test-'));
+  const db = openDb(path.join(dir, 't.db'));
+  syncSources(db);
+  const ins = db.prepare("INSERT INTO items(source_id, url, title, norm_title, published_at, fetched_at, content, topics, importance) VALUES (?, ?, ?, '', ?, ?, '', ?, 3)");
+  const now = Date.now();
+  ins.run('openai', 'https://x.com/a', 'GPT 发布', now, now, '["llm"]');
+  ins.run('openai', 'https://x.com/b', '关税影响芯片', now - 1, now, '["gen-us-policy"]');
+  ins.run('ustr', 'https://x.com/c', 'USTR 公告（未打主题）', now - 2, now, '[]');
+  ins.run('scmp-property', 'https://x.com/d', '香港楼市', now - 3, now, '["gen-property"]');
+  const urls = (p: Parameters<typeof listItems>[1]) => listItems(db, p).map((i) => i.url.slice(-1)).sort().join('');
+  const general = ['ustr', 'scmp-property'];
+  assert.equal(urls({ excludeSources: general }), 'ab', '「全部」只留身份自己的源，身份源里打了通用主题的仍在');
+  assert.equal(urls({ anyOf: { sources: general, topics: ['gen-us-policy', 'gen-property'] } }), 'bcd', '「全部通用」含未打主题的通用源条目');
+  assert.equal(urls({ anyOf: { sources: [], topics: [] } }), '', '空范围什么都不返回');
+  assert.equal(urls({}), 'abcd');
+  db.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test('全文补全判定：短摘要的博客/媒体需要，论文/Release/长正文不需要', async () => {
   const { needsFulltext } = await import('./enrich.ts');
   assert.equal(needsFulltext({ content: 'short summary', kind: 'feed', grp: 'media', fulltext_at: null }), true);

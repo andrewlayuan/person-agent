@@ -15,6 +15,10 @@ export interface ListParams {
   includeDup?: boolean;
   /** 只返回启用中的信息源（当前身份的内置源 + 自己的源）：切换身份后动态也只展示该身份的范围 */
   enabledOnly?: boolean;
+  /** 排除这些信息源的条目：「全部」只看身份自己的源，通用源（政策、楼市、财经）的内容在「全部通用」里看 */
+  excludeSources?: string[];
+  /** 来自这些信息源、或命中这些主题之一即可：「全部通用」= 通用源的条目 + 其它源里打了通用主题的条目 */
+  anyOf?: { sources: string[]; topics: string[] };
   before?: number; // published_at 游标
   limit?: number;
 }
@@ -107,6 +111,21 @@ export function listItems(db: DB, p: ListParams): ItemView[] {
   if (p.source) {
     where.push('i.source_id = ?');
     args.push(p.source);
+  }
+  const skip = [...new Set(p.excludeSources ?? [])];
+  if (skip.length) {
+    where.push(`i.source_id NOT IN (${skip.map(() => '?').join(',')})`);
+    args.push(...skip);
+  }
+  if (p.anyOf) {
+    const src = [...new Set(p.anyOf.sources)];
+    const tps = [...new Set(p.anyOf.topics)].slice(0, 20);
+    const ors = [
+      ...(src.length ? [`i.source_id IN (${src.map(() => '?').join(',')})`] : []),
+      ...(tps.length ? [`EXISTS (SELECT 1 FROM json_each(i.topics) WHERE value IN (${tps.map(() => '?').join(',')}))`] : []),
+    ];
+    where.push(ors.length ? `(${ors.join(' OR ')})` : '0');
+    args.push(...src, ...tps);
   }
   if (p.days) {
     where.push('i.published_at >= ?');

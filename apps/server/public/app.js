@@ -172,10 +172,16 @@ function ago(ts) {
 
 // ---------------- 状态 ----------------
 const FOCUS = '*focus';
+/** 「通用」那一行的「全部通用」：政策、楼市、财经股票等通用维度合在一起看 */
+const GENERAL = '*general';
 const state = { meta: null, topic: '', items: [], cursor: null, open: new Set(), loading: false, interests: { topics: [], minImportance: 3 } };
 /** 阅读语言：「我的」里设置，默认中文；英文时标题与正文优先显示原文，不自动翻译 */
 const readingZh = () => (state.meta?.user?.lang ?? 'zh') === 'zh';
 const topicLabel = (id) => state.meta?.topics.find((t) => t.id === id)?.label ?? id;
+/** 通用维度（所有身份共用）与当前身份自己的主题分开显示 */
+const generalTopics = () => (state.meta?.topics ?? []).filter((t) => t.general);
+const ownTopics = () => (state.meta?.topics ?? []).filter((t) => !t.general);
+const isGeneralTopic = (id) => generalTopics().some((t) => t.id === id);
 
 function filters() {
   const p = new URLSearchParams();
@@ -183,7 +189,10 @@ function filters() {
   if (state.topic === FOCUS) {
     p.set('topics', state.interests.topics.join(','));
     min = state.interests.minImportance;
-  } else if (state.topic) p.set('topic', state.topic);
+  } else if (state.topic === GENERAL) p.set('scope', 'general');
+  else if (state.topic) p.set('topic', state.topic);
+  // 「全部」只看身份自己的源；搜索时仍在全部内容里找
+  else if (!$('q').value.trim()) p.set('scope', 'own');
   if ($('grp').value) p.set('grp', $('grp').value);
   if ($('days').value) p.set('days', $('days').value);
   if ($('important').checked) min = 4;
@@ -219,7 +228,7 @@ function renderItem(it) {
     h('div', { class: 'meta' }, h('span', { text: it.source_name }), h('span', { text: '·' }), h('span', { text: ago(it.published_at) }), dots(it.importance), it.starred ? h('span', { text: '★' }) : null),
     h('div', { class: 'title-row' }, a, relTag(it)),
     it.summary_zh ? h('p', { class: 'summary', text: it.summary_zh }) : !it.analyzed ? h('p', { class: 'summary muted', text: it.analysis_error ? '分析失败，展开后可重试' : '待分析' }) : null,
-    it.topics.length ? h('div', { class: 'tags' }, it.topics.map((t) => h('span', { class: 'tag', text: topicLabel(t) }))) : null,
+    it.topics.length ? h('div', { class: 'tags' }, it.topics.map((t) => h('span', { class: isGeneralTopic(t) ? 'tag gen' : 'tag', title: isGeneralTopic(t) ? '通用维度' : null, text: topicLabel(t) }))) : null,
     alsoBlock(it),
   ].filter((x) => x != null && x !== false));
   if (state.open.has(it.id)) li.append(renderDetailShell(it, li));
@@ -443,7 +452,9 @@ async function loadItems(reset = true) {
     $('empty').textContent =
       state.topic === FOCUS
         ? '关注方向下暂时没有符合条件的内容，可以放宽重点程度或时间范围。'
-        : who
+        : state.topic === GENERAL || isGeneralTopic(state.topic)
+          ? '通用维度下暂时没有内容。可以在「信息源」底部的「通用」里检查政策、楼市、财经的信息源是否启用。'
+          : who
           ? `「${who}」的信息源还没有抓到内容，点右上角「刷新」立即采集（每小时的自动采集也会补上）。`
           : '暂无内容。点右上角「刷新」开始采集。';
   } catch (e) {
@@ -464,9 +475,17 @@ function selectTopic(id) {
 }
 
 function renderTopics() {
-  const all = [{ id: FOCUS, label: '★ 我的关注' }, { id: '', label: '全部' }, ...state.meta.topics];
-  $('topics').replaceChildren(
-    ...all.map((t) => h('button', { class: `chip${t.id === FOCUS ? ' focus' : ''}${state.topic === t.id ? ' on' : ''}`, text: t.label, onclick: () => selectTopic(t.id) })),
+  const chip = (t, extra = '') => h('button', { class: `chip${extra}${state.topic === t.id ? ' on' : ''}`, 'aria-pressed': state.topic === t.id ? 'true' : 'false', text: t.label, onclick: () => selectTopic(t.id) });
+  // 第一行：我的关注、全部，以及当前身份自己的主题
+  $('topics').replaceChildren(chip({ id: FOCUS, label: '★ 我的关注' }, ' focus'), chip({ id: '', label: '全部' }), ...ownTopics().map((t) => chip(t)));
+  // 第二行：通用维度（政策、楼市、财经股票…），不属于任何身份，单独一行
+  const gen = generalTopics();
+  const row = $('gen-topics');
+  row.hidden = !gen.length;
+  row.replaceChildren(
+    ...(gen.length
+      ? [h('span', { class: 'gen-label', text: '通用' }), chip({ id: GENERAL, label: '全部通用' }, ' gen'), ...gen.map((t) => chip(t, ' gen'))]
+      : []),
   );
   const p = state.meta.profile;
   $('scope-hint').replaceChildren(
@@ -490,8 +509,15 @@ function renderTopics() {
 /** 「我的关注」的一张个人小结：近期相关更新、与项目的关联、建议 */
 const DIGEST_FOCUS = 'focus';
 
-/** 选中某个主题时显示该主题的小结与趋势；「我的关注」下是一张个人化的小结（更新 / 与你的关系 / 建议） */
+/**
+ * 选中某个主题时显示该主题的小结与趋势；「我的关注」下是一张个人化的小结（更新 / 与你的关系 / 建议）；
+ * 「全部通用」下按通用维度各一张卡片（第一张展开，其余折叠，展开时才取数）
+ */
 function renderDigests() {
+  if (state.topic === GENERAL) {
+    $('digests').replaceChildren(...generalTopics().map((t, i) => digestCard(t.id, i === 0)));
+    return;
+  }
   const ids = state.topic === FOCUS ? (state.interests.topics.length ? [DIGEST_FOCUS] : []) : state.topic ? [state.topic] : [];
   $('digests').replaceChildren(...ids.map((id) => digestCard(id, true)));
 }
@@ -572,22 +598,21 @@ let focusDraft = new Set();
 function openFocusEditor() {
   focusDraft = new Set(state.interests.topics);
   const box = $('focus-topics');
-  const draw = () =>
-    box.replaceChildren(
-      ...state.meta.topics.map((t) =>
-        h('button', {
-          type: 'button',
-          class: `chip${focusDraft.has(t.id) ? ' on' : ''}`,
-          'aria-pressed': focusDraft.has(t.id) ? 'true' : 'false',
-          text: t.label,
-          onclick: () => {
-            if (focusDraft.has(t.id)) focusDraft.delete(t.id);
-            else focusDraft.add(t.id);
-            draw();
-          },
-        }),
-      ),
-    );
+  const chip = (t) =>
+    h('button', {
+      type: 'button',
+      class: `chip${t.general ? ' gen' : ''}${focusDraft.has(t.id) ? ' on' : ''}`,
+      'aria-pressed': focusDraft.has(t.id) ? 'true' : 'false',
+      text: t.label,
+      onclick: () => {
+        if (focusDraft.has(t.id)) focusDraft.delete(t.id);
+        else focusDraft.add(t.id);
+        draw();
+      },
+    });
+  // 身份的方向与通用维度分两组
+  const group = (label, list) => (list.length ? [h('span', { class: 'gen-label', text: label }), ...list.map(chip), h('span', { class: 'chip-break' })] : []);
+  const draw = () => box.replaceChildren(...group(state.meta.profile?.name ?? '身份', ownTopics()), ...group('通用', generalTopics()));
   draw();
   $('focus-min').value = String(state.interests.minImportance);
   $('focus-edit').hidden = false;
@@ -857,6 +882,8 @@ async function reloadScope() {
   const ids = new Set(state.meta.topics.map((t) => t.id));
   if (state.topic === FOCUS) {
     if (!state.interests.topics.length) state.topic = '';
+  } else if (state.topic === GENERAL) {
+    if (!generalTopics().length) state.topic = '';
   } else if (state.topic && !ids.has(state.topic)) {
     state.topic = '';
   }

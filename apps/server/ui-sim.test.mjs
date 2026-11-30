@@ -90,7 +90,7 @@ const PRESETS = [
   { id: 'redteam', label: '战略红队：x', short: '战略红队', skills: ['strategy-red-team', 'pre-mortem'] },
 ];
 const routes = {
-  'GET /api/meta': { topics: [{ id: 'llm', label: '大模型' }, { id: 'hardware', label: 'AI 硬件' }], groups: { lab: '官方' }, llm: { enabled: true }, reach: { enabled: true }, intervalMin: 60, user: { name: '老王', lang: 'zh', city: '深圳', timezone: 'Asia/Shanghai' } },
+  'GET /api/meta': { topics: [{ id: 'llm', label: '大模型' }, { id: 'hardware', label: 'AI 硬件' }, { id: 'gen-property', label: '楼市', general: true }, { id: 'gen-stock', label: '财经股票', general: true }], groups: { lab: '官方' }, llm: { enabled: true }, reach: { enabled: true }, intervalMin: 60, user: { name: '老王', lang: 'zh', city: '深圳', timezone: 'Asia/Shanghai' } },
   'GET /api/prefs/interests': { interests: { topics: [], minImportance: 3 } },
   'PUT /api/prefs/interests': { interests: { topics: ['hardware'], minImportance: 4 } },
   'GET /api/pm/meta': { enabled: true, skillsFound: 65, llm: true, maxSelected: 6, maxAdd: 3, maxReviewSkills: 12, presets: PRESETS, skills: [
@@ -262,11 +262,22 @@ console.log('✓ 提交评审并渲染结果（含表格与引用）');
 
 // 4. 我的关注：未设置时点击打开编辑器，保存后生效
 await goIntel('动态');
+// 通用维度单独一行，不和身份的主题混在一起
+assert.deepEqual($('topics').children.map((c) => c.textContent), ['★ 我的关注', '全部', '大模型', 'AI 硬件'], '第一行只有身份的主题');
+assert.equal($('gen-topics').hidden, false);
+assert.deepEqual($('gen-topics').children.map((c) => c.textContent), ['通用', '全部通用', '楼市', '财经股票'], '通用维度单独一行');
+assert.ok($('gen-topics').children.slice(1).every((c) => c.className.includes('gen')));
 const focusChip = $('topics').children[0];
 assert.match(focusChip.textContent, /我的关注/);
 await focusChip.fire('click');
 assert.equal($('focus-edit').hidden, false, '应打开关注编辑器');
-await $('focus-topics').children[1].fire('click'); // 选 AI 硬件
+const focusLabels = $('focus-topics').children.filter((c) => c.className === 'gen-label').map((c) => c.textContent);
+assert.equal(focusLabels.length, 2, '关注编辑器里身份方向与通用分两组');
+assert.equal(focusLabels[1], '通用');
+const fChips = $('focus-topics').children.filter((c) => c.tagName === 'BUTTON');
+assert.deepEqual(fChips.map((c) => c.textContent), ['大模型', 'AI 硬件', '楼市', '财经股票']);
+assert.ok($('focus-topics').children.indexOf(fChips[2]) > $('focus-topics').children.findIndex((c) => c.textContent === '通用'), '通用维度在「通用」标签之后');
+await fChips.find((c) => c.textContent === 'AI 硬件').fire('click'); // 选 AI 硬件
 $('focus-min').value = '4';
 const sev = await $('focus-edit').fire('submit');
 await tick();
@@ -2257,6 +2268,30 @@ console.log('✓ 我的关注：更新、与你的关系、建议');
 await topicChip('全部').fire('click');
 await tick();
 assert.equal($('digests').children.length, 0, '「全部」下不显示小结');
+assert.match(calls.filter((c) => c.url.startsWith('/api/items')).at(-1).url, /scope=own/, '「全部」只看身份自己的源');
+$('q').value = '关税';
+await $('q').fire('input');
+await new Promise((r) => setTimeout(r, 330));
+assert.doesNotMatch(calls.filter((c) => c.url.startsWith('/api/items')).at(-1).url, /scope=/, '搜索时在全部内容里找');
+$('q').value = '';
+// 「全部通用」：按通用维度各一张小结卡片，第一张展开、其余折叠；列表按全部通用主题筛选
+const genChip = (t) => $('gen-topics').children.find((c) => c.textContent === t);
+const nDigestGet = () => calls.filter((c) => c.url.startsWith('/api/digest?')).length;
+const g0 = nDigestGet();
+await genChip('全部通用').fire('click');
+await tick();
+assert.ok(genChip('全部通用').className.includes('on'));
+assert.ok(!topicChip('全部').className.includes('on'));
+assert.deepEqual($('digests').children.map((c) => c.attrs['aria-label']), ['楼市 小结与趋势', '财经股票 小结与趋势']);
+assert.match($('digests').children[0].textContent, /▾ 楼市/);
+assert.match($('digests').children[1].textContent, /▸ 财经股票/, '其余维度折叠');
+assert.equal(nDigestGet() - g0, 1, '只取展开的那一张');
+assert.match(calls.filter((c) => c.url.startsWith('/api/items')).at(-1).url, /scope=general/, '全部通用 = 通用源 + 通用主题');
+await genChip('财经股票').fire('click');
+await tick();
+assert.equal($('digests').children.length, 1);
+assert.match(calls.filter((c) => c.url.startsWith('/api/items')).at(-1).url, /topic=gen-stock/);
+console.log('✓ 通用维度：单独一行、全部通用按维度分卡片');
 await topicChip('大模型').fire('click');
 await tick();
 const dCards = () => $('digests').children;

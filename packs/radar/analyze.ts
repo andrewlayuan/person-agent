@@ -50,7 +50,7 @@ function clampStr(v: unknown, max: number): string {
 }
 
 const RELEVANCE_FIELDS = `,
-  "relevance": 0-3 的整数（与该用户当前项目/关注的关联：0 无关，3 直接相关）,
+  "relevance": 0-3 的整数（与该用户当前项目、关注或所在地的关联：0 无关，3 直接相关）,
   "relevance_zh": "一句话说明关联，0 分时为空字符串"`;
 
 /** 模型给出的相关度：取整并限制在 0–3；非数字为 null；0 分说明置空 */
