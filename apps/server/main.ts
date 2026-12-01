@@ -25,6 +25,7 @@ import { SourceInputError, parseSourceInput, updateCustomSource } from '../../pa
 import type { SourceInput } from '../../packs/radar/custom.ts';
 import { ProfileError, activeProfile, applyProfile, getActiveProfile, lensFor, listProfiles, topicsOfProfile, withProfileFlag } from '../../packs/radar/profiles.ts';
 import { isGeneral } from '../../packs/radar/profile-id.ts';
+import { AnalysisSkillError, SKILL_LIMITS, getAnalysisSkills, setAnalysisSkills, skillsBlock, skillsForTopic } from '../../packs/radar/user-skills.ts';
 import type { Lens, Topic } from '../../packs/radar/text.ts';
 import { enrichItem } from '../../packs/radar/enrich.ts';
 import { MAX_ADD, MAX_REVIEW_SKILLS, MAX_SELECTED, PmAdvisor, PmError } from '../../packs/pm/advisor.ts';
@@ -55,6 +56,7 @@ const radar = new Radar(db, cfg, undefined, {
   analyzeContext: () => withUserInfo(getUserPrefs(db), userContext(db, 'analyze').text),
   digestContext: () => withUserInfo(getUserPrefs(db), userContext(db, 'digest').text),
   placeContext: () => userInfoBlock(getUserPrefs(db)),
+  digestSkills: (topicId) => skillsBlock(skillsForTopic(getAnalysisSkills(db), topicId)),
 });
 const skillKeeper = new SkillKeeper(db, radar.llm, { enabled: cfg.skillsEnabled, dailyCalls: cfg.skillDailyCalls });
 const keeper = new MemoryKeeper(db, radar.llm, { after: () => skillKeeper.notify() });
@@ -271,7 +273,8 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
 
   if (p === '/api/meta' && method === 'GET') {
     return sendJson(res, 200, {
-      topics: activeTopics().map((t) => ({ id: t.id, label: t.label, general: isGeneral(t) })),
+      // frame 是通用维度小结用的分析思路，信息源页底部「分析路径」里展示
+      topics: activeTopics().map((t) => ({ id: t.id, label: t.label, general: isGeneral(t), ...(isGeneral(t) && t.digestFrame ? { frame: t.digestFrame } : {}) })),
       profile: (({ id, name, who, focus, why }) => ({ id, name, who, focus, why }))(activeProfile(db)),
       groups: GROUPS,
       llm: { enabled: radar.llm.enabled, model: cfg.llm.model },
@@ -289,6 +292,18 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       return sendJson(res, 200, { user: setUserPrefs(db, body) });
     } catch (e) {
       if (e instanceof UserPrefsError) throw new HttpError(400, e.message);
+      throw e;
+    }
+  }
+
+  // 信息源页底部「我的分析方法」：读者自己的 skill，生成主题小结时附进提示词；整体替换保存
+  if (p === '/api/analysis-skills' && method === 'GET') return sendJson(res, 200, { skills: getAnalysisSkills(db), limits: SKILL_LIMITS });
+  if (p === '/api/analysis-skills' && method === 'PUT') {
+    const body = await readJson(req, (SKILL_LIMITS.body * 3 + 1024) * SKILL_LIMITS.max);
+    try {
+      return sendJson(res, 200, { skills: setAnalysisSkills(db, body.skills, radar.topics.map((t) => t.id)), limits: SKILL_LIMITS });
+    } catch (e) {
+      if (e instanceof AnalysisSkillError) throw new HttpError(400, e.message);
       throw e;
     }
   }
@@ -439,7 +454,8 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
         }
         return sendJson(res, 200, { digest });
       }
-      return sendJson(res, 200, { digest: await generateDigest(db, radar.llm, topic!, activeLens(), profile, Date.now(), userInfoBlock(getUserPrefs(db))) });
+      const skills = skillsBlock(skillsForTopic(getAnalysisSkills(db), topic!.id));
+      return sendJson(res, 200, { digest: await generateDigest(db, radar.llm, topic!, activeLens(), profile, Date.now(), userInfoBlock(getUserPrefs(db)), skills) });
     } catch (e) {
       if (e instanceof DigestError) throw new HttpError(400, e.message);
       throw e;

@@ -44,12 +44,14 @@ export class Radar {
   private digestContext?: () => string;
   /** 各主题小结用的读者所在地（只有城市与时区，不含记忆） */
   private placeContext?: () => string;
+  /** 各主题小结用的读者分析方法（按主题 id 取，见 user-skills.ts） */
+  private digestSkills?: (topicId: string) => string;
 
   constructor(
     db: DB,
     cfg: AppConfig,
     log: (s: string) => void = (s) => console.log(s),
-    opts: { analyzeContext?: () => string; digestContext?: () => string; placeContext?: () => string } = {},
+    opts: { analyzeContext?: () => string; digestContext?: () => string; placeContext?: () => string; digestSkills?: (topicId: string) => string } = {},
   ) {
     this.db = db;
     this.cfg = cfg;
@@ -57,6 +59,7 @@ export class Radar {
     this.analyzeContext = opts.analyzeContext;
     this.digestContext = opts.digestContext;
     this.placeContext = opts.placeContext;
+    this.digestSkills = opts.digestSkills;
     this.llm = new Llm(cfg.llm);
     this.reach = new Reach();
     this.topics = loadTopics();
@@ -135,6 +138,7 @@ export class Radar {
             focus,
             context: this.digestContext?.(),
             place: this.placeContext?.(),
+            skills: this.digestSkills,
           });
           if (d) this.log(`  主题小结：更新 ${d} 项`);
         } catch (e) {

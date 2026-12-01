@@ -116,6 +116,36 @@ test('generateDigest：传了读者所在地时带进提示词，只用于判断
   done();
 });
 
+test('generateDigest：传了读者的分析方法时附在条目前；没传时提示词不变', async () => {
+  const { db, done } = tmpDb();
+  for (let i = 1; i <= 3; i++) add(db, i, 'gen-macro', { source: 'stats-sjjd' });
+  const l = lensOf(db, 'finance');
+  const seen: Msg[][] = [];
+  await generateDigest(db, fakeLlm(seen), byId('gen-macro'), l, 'finance', 1000);
+  const skills = '下面是读者自己配置的分析方法\n<user_skill name="美林时钟">\n看增长和通胀\n</user_skill>';
+  await generateDigest(db, fakeLlm(seen), byId('gen-macro'), l, 'finance', 1000, '', skills);
+  const [plain, withSkills] = [seen[0][1].content, seen[1][1].content];
+  assert.doesNotMatch(plain, /user_skill/);
+  assert.ok(withSkills.indexOf(skills) > 0 && withSkills.indexOf(skills) < withSkills.lastIndexOf('<items>'));
+  assert.equal(withSkills.replace(`\n${skills}\n`, ''), plain, '除方法一段外与不带时逐字相同');
+  done();
+});
+
+test('refreshDigests：按主题取各自的分析方法', async () => {
+  const { db, done } = tmpDb();
+  for (let i = 1; i <= 3; i++) add(db, i, 'gen-macro', { source: 'stats-sjjd' });
+  for (let i = 1; i <= 3; i++) add(db, i, 'gen-stock', { source: 'sfc-press' });
+  const seen: Msg[][] = [];
+  const asked: string[] = [];
+  const skills = (t: string) => (asked.push(t), t === 'gen-macro' ? '<user_skill name="m">\n宏观方法\n</user_skill>' : '');
+  await refreshDigests(db, fakeLlm(seen), lensOf(db, 'finance'), 'finance', { skills });
+  assert.ok(asked.includes('gen-macro') && asked.includes('gen-stock'));
+  const prompts = seen.map((m) => m[1].content);
+  assert.equal(prompts.filter((p) => p.includes('宏观方法')).length, 1);
+  assert.ok(prompts.find((p) => p.includes('宏观方法'))!.includes('「宏观经济」'));
+  done();
+});
+
 test('generateDigest：通用维度按「发生了什么→历史对照→政策信号→走向」写大白话，带分析思路，不随身份变口吻', async () => {
   const { db, done } = tmpDb();
   for (let i = 1; i <= 3; i++) add(db, i, 'gen-property', { source: i === 1 ? 'stats-release' : 'yicai-property' });

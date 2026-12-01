@@ -253,6 +253,33 @@ textarea:focus { border-color: var(--fg); }
 .src .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .src .info { font-size: 12px; color: var(--muted); }
 
+/* 信息源页底部：分析路径 + 我的分析方法 */
+.apath { margin-top: 40px; padding-top: 18px; border-top: 1px solid var(--line-hi); }
+.apath h3 { font-size: 15px; margin: 0 0 6px; }
+.apath-note { font-size: 12.5px; line-height: 1.7; max-width: 860px; margin: 0 0 10px; }
+.apath-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 10px 14px; align-items: start; }
+.apath-card { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--panel); padding: 10px 14px; font-size: 13px; }
+.apath-card summary { cursor: pointer; font-weight: 600; }
+.apath-card[open] summary { margin-bottom: 8px; }
+.apath-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; line-height: 1.65; }
+.apath-steps li span + span { margin-left: 6px; }
+.apath-k { display: inline-block; font-size: 11px; line-height: 17px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--line-hi); color: var(--muted); white-space: nowrap; }
+.apath-k.k-llm { color: var(--accent); border-color: var(--accent); }
+.apath-k.k-skill { color: var(--accent-2); border-color: var(--accent-2); }
+.apath-k.k-rule { color: var(--ok); border-color: var(--ok); }
+.apath-card.wide { grid-column: 1 / -1; }
+.apath-frames { margin: 12px 0 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 10px 18px; font-size: 12.5px; line-height: 1.65; }
+.apath-frames p { margin: 2px 0 0; }
+.uskill-panel { margin-top: 26px; }
+.uskill .name { flex: none; max-width: 40%; }
+.uskill .info { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.uskill-add { margin-top: 12px; }
+.uskill-form { display: flex; flex-direction: column; gap: 8px; max-width: 860px; margin-top: 12px; font-size: 13px; }
+.uskill-form input[name=name] { max-width: 320px; }
+.uskill-form textarea { width: 100%; font-family: var(--mono); font-size: 12.5px; }
+.uskill-topics { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
+.uskill-form .user-actions { align-items: center; margin-top: 0; }
+
 /* 登录 */
 .login-page { display: grid; place-items: center; min-height: 100vh; }
 .login { width: 280px; display: flex; flex-direction: column; gap: 10px; }

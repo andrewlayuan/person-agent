@@ -1112,12 +1112,234 @@ function renderSources() {
 
 async function loadSources() {
   try {
-    const { sources } = await api('/api/sources');
+    const [{ sources }, sk] = await Promise.all([api('/api/sources'), api('/api/analysis-skills').catch(() => null)]);
     srcState.list = sources;
+    if (sk) Object.assign(skillState, { list: sk.skills, limits: sk.limits });
     renderSources();
+    renderAnalysisPath();
   } catch (e) {
     toast(e.message);
   }
+}
+
+// ---------------- 分析路径 + 我的分析方法 ----------------
+// 信息源页底部：说明每个模块拿到信息后怎么分析（规则 / 大模型 / 方法库 / 数据），以代码为准；读者可以加自己的分析方法（skill），生成主题小结时交给模型
+const skillState = { list: [], limits: { max: 8, name: 40, body: 6000 }, editing: null };
+
+const PATH_KINDS = { data: '数据', rule: '规则', llm: '大模型', skill: '方法库' };
+const ANALYSIS_PATH = [
+  {
+    title: '动态：从资讯到主题小结',
+    steps: [
+      ['data', '采集：按上面的信息源抓 RSS/Atom、官方网站文章列表页和开源发布。遵守 robots.txt，同一网站每秒最多请求 1 次，不绕过付费墙。'],
+      ['rule', '打主题：标题和正文前 3000 字按主题关键词匹配；标了「只保留关注主题」的综合站点，没命中的条目直接丢弃。'],
+      ['llm', '单条分析：大模型读原文（最多 5000 字），写中文标题、一句话摘要、要点、所属主题和 1–5 分重要度；填了所在城市或有记忆时，再判断与你的相关度。要求只依据原文，不编造。'],
+      ['llm', '归并与翻译：72 小时内同一件事的多篇报道合并成一条；标题批量翻译，全文翻译按需触发。'],
+      ['llm', '主题小结：每个主题取近 7 天、重要度 ≥2 的 3–30 条，写「本期小结」和「趋势分析」，每条都用 [编号] 指向原文；证据不足写「信号较弱」，不预测具体数字和日期。距上次满 6 小时且有新条目才自动重写，也可以在动态页点「更新」。'],
+    ],
+  },
+  {
+    title: '通用维度：政策、宏观、楼市、财经股票',
+    general: true,
+    steps: [
+      ['llm', '小结写给不懂行的读者，固定四节：这周发生了什么 → 放到历史里看 → 政策在释放什么信号 → 接下来可能怎么走。历史对照只用广为人知的史实，不编数字。'],
+      ['skill', '「接下来可能怎么走」按每个维度内置的分析思路推演（见下），每条推演都附「看错的信号」：出现什么情况就说明这条判断不成立。不给买卖建议。'],
+      ['skill', '你在下面添加的分析方法会一起交给模型，用到时在那一条注明方法名。'],
+    ],
+  },
+  {
+    title: '趋势预测：知识库 → Wiki',
+    steps: [
+      ['data', '每周一次，按 Wiki 领域取已有页面（最多 25 页）和动态里近 30 天、重要度 ≥3 的条目（按领域关键词筛，最多 40 条）。'],
+      ['llm', '写「近期信号 / 趋势判断 / 风险与不确定性 / 值得关注的指标」，每条判断写依据、时间范围和高中低置信度，并注明是推测。'],
+      ['llm', '有上一期时加「与上期对比」，说明哪些判断被印证、哪些被推翻。目前不会自动给历史预测打分。'],
+    ],
+  },
+  {
+    title: '产品顾问',
+    steps: [
+      ['skill', '读取 pm-skills 的 SKILL.md 原文当方法论；可以自己选，也可以让模型从清单里挑 2–3 个。'],
+      ['data', '结合你上传的资料、知识库和 Wiki 的关键词检索结果、记忆与技能；勾选「参考动态」时再加最多 8 条相关条目。'],
+      ['llm', '写评审、PRD 和后续改稿。'],
+    ],
+  },
+  {
+    title: '运营文案',
+    steps: [
+      ['skill', '按平台取 marketingskills 里写作方法的对应段落交给模型。'],
+      ['llm', '生成各平台文案；另有一次模型复核，只找规则查不到的语境问题。'],
+      ['rule', '广告法自查是本地规则表（极限用语、收益承诺、疗效、贬低竞品等），不调模型，结果确定。'],
+    ],
+  },
+  {
+    title: '合规',
+    steps: [
+      ['rule', '要不要办、什么时候办，由本地规则表按问卷答案判定。'],
+      ['llm', '模型只用来预填问卷、解释「可能需要」的事项、起草申报文档，不改判定结果。'],
+    ],
+  },
+  {
+    title: '记忆与技能',
+    steps: [
+      ['llm', '你的操作记录由模型整理成长期记忆；反复出现的做法沉淀为「技能」，每条至少要 2 条记录作证据。'],
+      ['rule', '召回按关键词重叠打分，用在条目相关度、「我的关注」小结和产品顾问里。'],
+    ],
+  },
+];
+
+function pathStep([k, text]) {
+  return h('li', {}, h('span', { class: `apath-k k-${k}`, text: PATH_KINDS[k] }), h('span', { text }));
+}
+
+function renderAnalysisPath() {
+  const box = $('analysis-path');
+  if (!box) return;
+  const general = srcState.list.filter((s) => s.general);
+  const count = (g) => general.filter((s) => s.grp === g).length;
+  const frames = (state.meta?.topics ?? []).filter((t) => t.general && t.frame);
+  const llm = state.meta?.llm;
+  const cards = ANALYSIS_PATH.map((m, i) =>
+    h(
+      'details',
+      { class: i < 2 ? 'apath-card wide' : 'apath-card', open: i < 2 ? '' : null },
+      h('summary', { text: m.title }),
+      m.general && general.length
+        ? h('p', { class: 'muted apath-note', text: `通用维度共 ${general.length} 个信息源：官方数据与讲话 ${count('reg')} 个，专业媒体 ${count('media')} 个，经济学家与投资人专栏 ${count('blog')} 个。` })
+        : null,
+      h('ol', { class: 'apath-steps' }, m.steps.map(pathStep)),
+      m.general && frames.length ? h('div', { class: 'apath-frames' }, frames.map((t) => h('div', {}, h('strong', { text: `${t.label}的分析思路` }), h('p', { class: 'muted', text: t.frame })))) : null,
+    ),
+  );
+  box.replaceChildren(
+    h('h3', { text: '分析路径：信息怎么变成结论' }),
+    h(
+      'p',
+      { class: 'muted apath-note' },
+      '每一步标明靠什么完成：数据是取哪些材料，规则是本地程序（结果确定），大模型是交给模型写，方法库是把 skill 原文交给模型当方法参考。',
+      llm ? (llm.enabled ? `当前模型：${llm.model}。` : '当前没有配置模型：采集和打主题照常，分析、小结和趋势预测会跳过。') : '',
+    ),
+    h('div', { class: 'apath-grid' }, ...cards),
+    renderSkillPanel(),
+  );
+}
+
+function skillScope(s) {
+  if (!s.topics.length) return '所有主题';
+  const label = new Map((state.meta?.topics ?? []).map((t) => [t.id, t.label]));
+  return s.topics.map((id) => label.get(id) ?? id).join('、');
+}
+
+async function saveSkills(list) {
+  const r = await api('/api/analysis-skills', { method: 'PUT', body: { skills: list } });
+  skillState.list = r.skills;
+  return r.skills;
+}
+
+function renderSkillPanel() {
+  const lim = skillState.limits;
+  const rows = skillState.list.map((s) =>
+    skillState.editing === s.id
+      ? skillForm(s)
+      : h(
+          'div',
+          { class: 'src uskill' },
+          h('input', {
+            type: 'checkbox',
+            checked: s.enabled,
+            'aria-label': `启用「${s.name}」`,
+            onchange: async (e) => {
+              try {
+                await saveSkills(skillState.list.map((x) => (x.id === s.id ? { ...x, enabled: e.target.checked } : x)));
+              } catch (err) {
+                toast(err.message);
+              }
+              renderAnalysisPath();
+            },
+          }),
+          h('span', { class: 'name', text: s.name }),
+          h('span', { class: 'info', text: `适用：${skillScope(s)} · ${s.body.length} 字` }),
+          h('button', { type: 'button', class: 'link', text: '编辑', onclick: () => ((skillState.editing = s.id), renderAnalysisPath()) }),
+          h('button', {
+            type: 'button',
+            class: 'link',
+            text: '删除',
+            onclick: async () => {
+              if (!confirm(`删除分析方法「${s.name}」？`)) return;
+              try {
+                await saveSkills(skillState.list.filter((x) => x.id !== s.id));
+              } catch (err) {
+                toast(err.message);
+              }
+              renderAnalysisPath();
+            },
+          }),
+        ),
+  );
+  const adding = skillState.editing === 'new';
+  return h(
+    'div',
+    { class: 'uskill-panel' },
+    h('h3', { text: '我的分析方法（skill）' }),
+    h(
+      'p',
+      { class: 'muted apath-note' },
+      `把你常用的分析框架写成一段方法，或直接粘贴一份 SKILL.md（会读取开头的 name 和 description）。生成主题小结时，启用的方法会交给模型，它按方法推演，并在用到的那一条注明方法名；方法只当思路，不当资讯来源，也改不了小结的格式和引用要求。最多 ${lim.max} 个，每个正文最多 ${lim.body} 字。保存后，下次自动更新小结时生效；想马上看效果，到动态页对应主题点「更新」。`,
+    ),
+    ...(rows.length ? rows : [h('p', { class: 'empty', text: '还没有自己的分析方法。' })]),
+    adding
+      ? skillForm(null)
+      : !skillState.editing && skillState.list.length < lim.max
+        ? h('button', { type: 'button', class: 'uskill-add', text: '添加分析方法', onclick: () => ((skillState.editing = 'new'), renderAnalysisPath()) })
+        : null,
+  );
+}
+
+function skillForm(s) {
+  const lim = skillState.limits;
+  const topics = [...(state.meta?.topics ?? [])].sort((a, b) => Number(b.general) - Number(a.general));
+  const picked = new Set(s?.topics ?? []);
+  const counter = h('span', { class: 'muted', text: `${s?.body.length ?? 0} / ${lim.body} 字` });
+  const body = h('textarea', { name: 'body', rows: '10', required: true, placeholder: '例如：\n1. 先判断经济处在周期的哪个阶段（看增长和通胀的方向）\n2. 再看政策是加码还是退坡\n3. 最后看市场是否已经计入（估值和资金面）' });
+  body.value = s?.body ?? '';
+  body.addEventListener('input', () => (counter.textContent = `${body.value.length} / ${lim.body} 字`));
+  const form = h(
+    'form',
+    {
+      class: 'uskill-form',
+      autocomplete: 'off',
+      onsubmit: async (e) => {
+        e.preventDefault();
+        const el = (n) => form.elements.namedItem(n);
+        const chosen = [...form.querySelectorAll('input[name=topic]:checked')].map((x) => x.value);
+        const item = { id: s?.id, name: el('name').value, body: body.value, topics: chosen, enabled: s?.enabled ?? true };
+        const next = s ? skillState.list.map((x) => (x.id === s.id ? item : x)) : [...skillState.list, item];
+        try {
+          await saveSkills(next);
+          skillState.editing = null;
+          toast('已保存分析方法');
+          renderAnalysisPath();
+        } catch (err) {
+          toast(err.message);
+        }
+      },
+    },
+    h('input', { name: 'name', value: s?.name ?? '', maxlength: String(lim.name), placeholder: '名称（粘贴 SKILL.md 时可留空）', 'aria-label': '方法名称' }),
+    h(
+      'div',
+      { class: 'uskill-topics' },
+      h('span', { class: 'muted', text: '适用主题（都不勾 = 所有主题）：' }),
+      ...topics.map((t) => h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'topic', value: t.id, checked: picked.has(t.id) }), ` ${t.label}`)),
+    ),
+    body,
+    h(
+      'div',
+      { class: 'user-actions' },
+      h('button', { type: 'submit', text: '保存' }),
+      h('button', { type: 'button', class: 'ghost', text: '取消', onclick: () => ((skillState.editing = null), renderAnalysisPath()) }),
+      counter,
+    ),
+  );
+  return form;
 }
 
 // ---------------- 产品顾问 ----------------
