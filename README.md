@@ -21,7 +21,7 @@
 | `scripts/setup-marketingskills.sh` | 拉取 marketingskills（锁定提交），运营文案生成时引用其中的写作方法 |
 | `mcp/opc-radar` | 只读 MCP 服务（stdio） |
 | `integrations/dsh` | DeepSeek Harness 的 overlay 配置 |
-| `bin/dsh` | 本地 DSH 入口（Node 24，`DSH_HOME=/opt/opc-agent/.dsh`） |
+| `bin/dsh` | 本地 DSH 入口（Node 24，`DSH_HOME=/opt/person-agent/.dsh`） |
 | `bin/agent-reach` | Agent-Reach 入口（独立 venv，HOME 隔离在 `.agent-reach-home/`） |
 | `deepseek-harness/`、`dsh-superagent-prototype/`、`agent-reach/`、`pm-skills/`、`marketingskills/` | 上游仓库（单独维护，不纳入本仓库） |
 | `opc-agent-starter/` | L3 护栏 starter（未启用） |
@@ -51,12 +51,21 @@ npm run digest                    # 在命令行重做当前身份各主题的�
 npm test
 ```
 
+线上部署在 `/opt/person-agent`，由 systemd 服务 `person-agent.service` 运行，环境变量放在 `/etc/person-agent/opc.env`（权限 600）。改了代码或配置后，用下面的命令重启服务、查看日志：
+
+```sh
+sudo systemctl restart person-agent
+journalctl -u person-agent -n 50
+```
+
+2026-12-01 之前，部署目录和服务名都叫 `opc-agent`，当时的日志用 `journalctl -u opc-agent` 查看。改名用的是 `scripts/migrate-to-person-agent.sh`。
+
 环境变量：
 
 | 变量 | 说明 |
 | --- | --- |
 | `OPC_ADMIN_USER`、`OPC_ADMIN_HASH` | 必填 |
-| `DEEPSEEK_API_KEY` | 必填，存放在 `/opt/opc-agent.env`（权限 600，`KEY=VALUE` 格式），由 `/opt/start.sh` 加载 |
+| `DEEPSEEK_API_KEY` | 必填，存放在 `/opt/person-agent.env`（权限 600，`KEY=VALUE` 格式），由 `/opt/start.sh` 加载 |
 | `OPC_PORT` | 可选 |
 | `OPC_HOST` | 可选，默认 `127.0.0.1` |
 | `OPC_PUBLIC_ORIGIN` | 可选 |
@@ -357,7 +366,7 @@ sh scripts/setup-marketingskills.sh   # 首次安装或升级（升级时先修�
 ## 接入 DeepSeek Harness
 
 ```sh
-set -a; . /opt/opc-agent.env; set +a      # 从权限 600 的文件加载 DEEPSEEK_API_KEY，不要写在命令行
+set -a; . /opt/person-agent.env; set +a      # 从权限 600 的文件加载 DEEPSEEK_API_KEY，不要写在命令行
 npm run dsh:web                           # DSH Web UI：127.0.0.1:3080，已挂载 opc_radar 工具
 bin/dsh headless --patch integrations/dsh/opc-radar.cordis.yml "用 opc_radar 总结今天的 Agent 动态"
 ```

@@ -18,4 +18,4 @@ npm test               # 全部测试
 npm run verify:notes   # 校验 Agent Note 格式与链接
 ```
 
-线上由 `opc-agent.service`（systemd）运行，数据在 `data/opc.db`（SQLite，迁移在 `packages/core/db.ts`）。
+线上由 `person-agent.service`（systemd，部署目录 `/opt/person-agent`，环境变量在 `/etc/person-agent/opc.env`）运行，数据在 `data/opc.db`（SQLite，迁移在 `packages/core/db.ts`）。
