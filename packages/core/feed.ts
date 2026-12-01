@@ -227,6 +227,10 @@ const ARTICLE_PATHS: { re: RegExp; dated: boolean; host?: string; cardDate?: boo
   { host: 'www.anthropic.com', re: /^\/news\/[a-z0-9]+(?:-[a-z0-9]+)+$/, dated: false, cardDate: true },
   // 橡树资本（霍华德·马克斯）备忘录：/insights/memo/ai-hurtles-ahead
   { host: 'www.oaktreecapital.com', re: /^\/insights\/memo\/[a-z0-9-]+$/, dated: false },
+  // 新浪财经「意见领袖」专栏：/zl/china/2026-11-30/zl-inkannmn8097772.shtml
+  { host: 'finance.sina.com.cn', re: /^\/zl\/[a-z]+\/(\d{4})-(\d{2})-(\d{2})\/zl-[a-z0-9]+\.shtml$/, dated: true },
+  // 中指研究院资讯：/news/2026-12-01/55278749.html
+  { host: 'www.cih-index.com', re: /^\/news\/(\d{4})-(\d{2})-(\d{2})\/\d+\.html$/, dated: true },
 ];
 const CN_OFFSET = 8 * 3600_000;
 const FULL_DATE = /(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})/;

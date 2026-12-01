@@ -140,6 +140,41 @@ test('sources.json：政策与楼市的官方、专业媒体源登记为通用�
   assert.ok(!defs.some((d: { url: string }) => new URL(d.url).hostname === 'www.pbc.gov.cn'), '人民银行 robots.txt 禁止抓取，不登记');
 });
 
+test('sources.json：通用维度每组都有官方数据、媒体与大V观点三类源', () => {
+  const defs = JSON.parse(fs.readFileSync(new URL('./sources.json', import.meta.url), 'utf8')).sources;
+  const want: Record<string, [string, string, string]> = {
+    'ndrc-jd': ['page-list', 'reg', 'gen-cn-policy'],
+    'fed-speech': ['feed', 'reg', 'gen-macro'],
+    'bis-cbspeech': ['feed', 'reg', 'gen-macro'],
+    'census-ind': ['feed', 'reg', 'gen-macro'],
+    'sina-zl-china': ['page-list', 'blog', 'gen-macro'],
+    'yicai-macro': ['page-list', 'media', 'gen-macro'],
+    'krugman': ['feed', 'blog', 'gen-macro'],
+    'tooze': ['feed', 'blog', 'gen-macro'],
+    'noahpinion': ['feed', 'blog', 'gen-macro'],
+    'overshoot': ['feed', 'blog', 'gen-macro'],
+    'apricitas': ['feed', 'blog', 'gen-macro'],
+    'cih-index': ['page-list', 'media', 'gen-property'],
+    'hkex-news': ['feed', 'reg', 'gen-stock'],
+    'hkma-press': ['feed', 'reg', 'gen-stock'],
+    'wallstreetcn': ['feed', 'media', 'gen-stock'],
+    'yicai-stock': ['page-list', 'media', 'gen-stock'],
+    'jiemian-stock': ['page-list', 'media', 'gen-stock'],
+    'sina-zl-stock': ['page-list', 'blog', 'gen-stock'],
+    'ritholtz': ['feed', 'blog', 'gen-stock'],
+    'abnormal-returns': ['feed', 'blog', 'gen-stock'],
+    'wolfstreet': ['feed', 'blog', 'gen-stock'],
+  };
+  for (const [id, [kind, grp, topic]] of Object.entries(want)) {
+    const d = defs.find((x: { id: string }) => x.id === id);
+    assert.ok(d, id);
+    assert.deepEqual([d.kind ?? 'feed', d.grp, d.profiles, d.topics], [kind, grp, ['*'], [topic]], id);
+    assert.ok(d.maxItems > 0 && d.maxItems <= 15, `${id} 要设条数上限`);
+  }
+  const hosts = defs.map((d: { url: string }) => new URL(d.url).hostname);
+  for (const h of ['apps.bea.gov', 'www.ftchinese.com']) assert.ok(!hosts.includes(h), `${h} 的 robots.txt 禁止抓取，不登记`);
+});
+
 test('sources.json：Anthropic 新闻、宝玉、橡树资本备忘录', () => {
   const defs = JSON.parse(fs.readFileSync(new URL('./sources.json', import.meta.url), 'utf8')).sources;
   const by = (id: string) => defs.find((x: { id: string }) => x.id === id);

@@ -191,3 +191,20 @@ test('parsePageList：按域名限定的路径（Anthropic 新闻、橡树资本
   const other = parsePageList('<a href="/news/some-english-slug"><h3>别的网站</h3></a>', 'https://www.yicai.com/news/loushi/');
   assert.equal(other.length, 0, '按域名限定的规则不影响其他网站');
 });
+
+test('parsePageList：新浪财经意见领袖专栏、中指研究院资讯，路径带日期', () => {
+  const r = parsePageList(
+    `<a href="http://finance.sina.com.cn/zl/china/">宏观</a>
+     <a href="http://finance.sina.com.cn/zl/bank/2026-12-01/zl-inkaqvsk3068877.shtml" target="_blank">管涛：人民币经常项目可兑换</a>
+     <a href="//finance.sina.com.cn/zl/china/2026-11-30/zl-inkannmn8097772.shtml">徐高：一次把“政策底”挑明的国务院常务会议</a>
+     <a href="http://finance.sina.com.cn/zl/bank/2026-12-01/zl-inkaqvsk3068877.shtml"><img src="x.jpg"></a>
+     <a href="http://finance.sina.com.cn/roll/2026-11-30/doc-abc.shtml">滚动新闻</a>`,
+    'https://finance.sina.com.cn/zl/',
+  );
+  const cih = parsePageList('<a href="/news/2026-12-01/55278749.html">中指研究院：第48周30城新房成交环比增25.4%</a><a href="https://www.cih-index.com/data/land.html">土地</a>', 'https://www.cih-index.com/');
+  assert.deepEqual(cih.map((e) => [e.url, e.publishedAt]), [['https://www.cih-index.com/news/2026-12-01/55278749.html', Date.UTC(2026, 10, 30, 16)]]);
+  assert.deepEqual(r.map((e) => [e.url, e.title, e.publishedAt]), [
+    ['https://finance.sina.com.cn/zl/bank/2026-12-01/zl-inkaqvsk3068877.shtml', '管涛：人民币经常项目可兑换', Date.UTC(2026, 10, 30, 16)],
+    ['https://finance.sina.com.cn/zl/china/2026-11-30/zl-inkannmn8097772.shtml', '徐高：一次把“政策底”挑明的国务院常务会议', Date.UTC(2026, 10, 29, 16)],
+  ]);
+});
