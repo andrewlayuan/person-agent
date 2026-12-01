@@ -1,4 +1,4 @@
-# AGENTS.md — opc-agent（天枢 Tianshu）
+# AGENTS.md — person-agent（天枢 Tianshu）
 
 给在本仓库里工作的编码 Agent 的约定。用户说明见 [README.md](README.md)。
 

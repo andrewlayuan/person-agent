@@ -1,5 +1,5 @@
 {
-  "name": "opc-agent",
+  "name": "person-agent",
   "version": "0.1.0",
   "private": true,
   "description": "OPC Radar：AI 技术情报雷达（采集、去重、DeepSeek 分析与中文翻译），可作为 MCP 服务接入 DeepSeek Harness",
