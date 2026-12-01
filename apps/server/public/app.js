@@ -954,6 +954,9 @@ async function switchProfile(p) {
     srcState.pane = '';
     await Promise.all([loadProfiles(), loadSources()]);
     await reloadScope();
+    // 分析路径要用新身份的口径、主题和 skill（来自 /api/meta）
+    renderAnalysisPath();
+    renderSkillPanel();
   } catch (e) {
     toast(e.message);
   }
@@ -1058,6 +1061,7 @@ function renderGeneralSources(general) {
     for (const s of x.list) nodes.push(sourceRow(s));
   }
   $('sources').replaceChildren(...nodes);
+  renderAnalysisPath();
 }
 
 function renderSources() {
@@ -1108,6 +1112,7 @@ function renderSources() {
     }
   }
   $('sources').replaceChildren(...nodes);
+  renderAnalysisPath();
 }
 
 async function loadSources() {
@@ -1116,110 +1121,118 @@ async function loadSources() {
     srcState.list = sources;
     if (sk) Object.assign(skillState, { list: sk.skills, limits: sk.limits });
     renderSources();
-    renderAnalysisPath();
+    renderSkillPanel();
   } catch (e) {
     toast(e.message);
   }
 }
 
 // ---------------- 分析路径 + 我的分析方法 ----------------
-// 信息源页底部：说明每个模块拿到信息后怎么分析（规则 / 大模型 / 方法库 / 数据），以代码为准；读者可以加自己的分析方法（skill），生成主题小结时交给模型
+// 信息源页底部：只讲上面选中的那一块（某个身份、全部通用或某个通用大类）拿到信息后怎么分析，
+// 每一步标明靠数据、规则、大模型还是方法库（skill）；内容与 packs/radar 的实际流程一致。读者可以加自己的分析方法。
 const skillState = { list: [], limits: { max: 8, name: 40, body: 6000 }, editing: null };
 
 const PATH_KINDS = { data: '数据', rule: '规则', llm: '大模型', skill: '方法库' };
-const ANALYSIS_PATH = [
-  {
-    title: '动态：从资讯到主题小结',
-    steps: [
-      ['data', '采集：按上面的信息源抓 RSS/Atom、官方网站文章列表页和开源发布。遵守 robots.txt，同一网站每秒最多请求 1 次，不绕过付费墙。'],
-      ['rule', '打主题：标题和正文前 3000 字按主题关键词匹配；标了「只保留关注主题」的综合站点，没命中的条目直接丢弃。'],
-      ['llm', '单条分析：大模型读原文（最多 5000 字），写中文标题、一句话摘要、要点、所属主题和 1–5 分重要度；填了所在城市或有记忆时，再判断与你的相关度。要求只依据原文，不编造。'],
-      ['llm', '归并与翻译：72 小时内同一件事的多篇报道合并成一条；标题批量翻译，全文翻译按需触发。'],
-      ['llm', '主题小结：每个主题取近 7 天、重要度 ≥2 的 3–30 条，写「本期小结」和「趋势分析」，每条都用 [编号] 指向原文；证据不足写「信号较弱」，不预测具体数字和日期。距上次满 6 小时且有新条目才自动重写，也可以在动态页点「更新」。'],
-    ],
-  },
-  {
-    title: '通用维度：政策、宏观、楼市、财经股票',
-    general: true,
-    steps: [
-      ['llm', '小结写给不懂行的读者，固定四节：这周发生了什么 → 放到历史里看 → 政策在释放什么信号 → 接下来可能怎么走。历史对照只用广为人知的史实，不编数字。'],
-      ['skill', '「接下来可能怎么走」按每个维度内置的分析思路推演（见下），每条推演都附「看错的信号」：出现什么情况就说明这条判断不成立。不给买卖建议。'],
-      ['skill', '你在下面添加的分析方法会一起交给模型，用到时在那一条注明方法名。'],
-    ],
-  },
-  {
-    title: '趋势预测：知识库 → Wiki',
-    steps: [
-      ['data', '每周一次，按 Wiki 领域取已有页面（最多 25 页）和动态里近 30 天、重要度 ≥3 的条目（按领域关键词筛，最多 40 条）。'],
-      ['llm', '写「近期信号 / 趋势判断 / 风险与不确定性 / 值得关注的指标」，每条判断写依据、时间范围和高中低置信度，并注明是推测。'],
-      ['llm', '有上一期时加「与上期对比」，说明哪些判断被印证、哪些被推翻。目前不会自动给历史预测打分。'],
-    ],
-  },
-  {
-    title: '产品顾问',
-    steps: [
-      ['skill', '读取 pm-skills 的 SKILL.md 原文当方法论；可以自己选，也可以让模型从清单里挑 2–3 个。'],
-      ['data', '结合你上传的资料、知识库和 Wiki 的关键词检索结果、记忆与技能；勾选「参考动态」时再加最多 8 条相关条目。'],
-      ['llm', '写评审、PRD 和后续改稿。'],
-    ],
-  },
-  {
-    title: '运营文案',
-    steps: [
-      ['skill', '按平台取 marketingskills 里写作方法的对应段落交给模型。'],
-      ['llm', '生成各平台文案；另有一次模型复核，只找规则查不到的语境问题。'],
-      ['rule', '广告法自查是本地规则表（极限用语、收益承诺、疗效、贬低竞品等），不调模型，结果确定。'],
-    ],
-  },
-  {
-    title: '合规',
-    steps: [
-      ['rule', '要不要办、什么时候办，由本地规则表按问卷答案判定。'],
-      ['llm', '模型只用来预填问卷、解释「可能需要」的事项、起草申报文档，不改判定结果。'],
-    ],
-  },
-  {
-    title: '记忆与技能',
-    steps: [
-      ['llm', '你的操作记录由模型整理成长期记忆；反复出现的做法沉淀为「技能」，每条至少要 2 条记录作证据。'],
-      ['rule', '召回按关键词重叠打分，用在条目相关度、「我的关注」小结和产品顾问里。'],
-    ],
-  },
-];
+/** 通用信息源三类的叫法（sources.json 的 grp） */
+const GENERAL_KINDS = { reg: '官方数据与讲话', media: '专业媒体', blog: '经济学家与投资人专栏' };
 
-function pathStep([k, text]) {
-  return h('li', {}, h('span', { class: `apath-k k-${k}`, text: PATH_KINDS[k] }), h('span', { text }));
+function pathStep(k, ...body) {
+  return h('li', {}, h('span', { class: `apath-k k-${k}`, text: PATH_KINDS[k] }), h('div', { class: 'apath-body' }, ...body));
+}
+
+function countBy(rows, names) {
+  const n = new Map();
+  for (const s of rows) n.set(s.grp, (n.get(s.grp) ?? 0) + 1);
+  return [...n].sort((a, b) => b[1] - a[1]).map(([g, c]) => `${names[g] ?? g} ${c} 个`).join('、');
+}
+
+/** 适用于这些主题的读者方法（启用中；没勾主题的算所有主题） */
+function userSkillsFor(topicIds) {
+  return skillState.list.filter((s) => s.enabled && (!s.topics.length || s.topics.some((id) => topicIds.includes(id))));
+}
+
+function userSkillStep(topicIds) {
+  const mine = userSkillsFor(topicIds);
+  return pathStep(
+    'skill',
+    mine.length
+      ? `你的方法：${mine.map((s) => `「${s.name}」`).join('、')}，会一起交给模型，用到的那一条注明方法名。`
+      : '你的方法：还没有适用于这里的方法，可以在下面添加。',
+  );
+}
+
+function frameBlock(title, text) {
+  return h('div', { class: 'apath-frame' }, h('strong', { text: title }), h('p', { text }));
+}
+
+/** 当前身份的分析路径：信息源 → 打主题 → 按身份口径分析 → 按身份的分析思路和 skill 写小结 */
+function profilePath() {
+  const p = state.meta?.profile;
+  if (!p) return [];
+  const sources = srcState.list.filter((s) => !s.general && s.in_profile !== false && s.enabled);
+  const topics = (state.meta.topics ?? []).filter((t) => !t.general);
+  const ids = topics.map((t) => t.id);
+  const skills = p.skills ?? [];
+  const steps = [
+    pathStep('data', `信息源：启用中的 ${sources.length} 个——${countBy(sources, state.meta.groups ?? {}) || '无'}。`),
+    pathStep('rule', `打主题：标题和正文前 3000 字按「${topics.map((t) => t.label).join('、')}」这 ${topics.length} 个主题的关键词匹配；标了「只保留关注主题」的综合站点，没命中的条目直接丢弃。`),
+    pathStep('llm', `单条分析：以${p.role}从业者的口径写中文标题、一句话摘要和要点；重要度按「${p.importance}」打分；填了所在城市或有记忆时，再判断与你的相关度。只依据原文，不编造。`),
+    pathStep('llm', `主题小结：每个主题取近 7 天、重要度 ≥2 的 3–30 条，写「本期小结」和「趋势分析」，趋势分析重点讲${p.angle}；每条用 [编号] 指向原文，证据不足写「信号较弱」，不预测具体数字和日期。`),
+    p.frame ? pathStep('skill', `分析思路：趋势分析按「${p.name}」自己的思路来写，每个身份各不相同。`, frameBlock(`${p.name}的分析思路`, p.frame)) : null,
+    skills.length
+      ? pathStep(
+          'skill',
+          '调用的 skill：写趋势分析时把下面这些开源 skill 的方法段落交给模型，只借框架和判断标准，跳过其中询问用户、跑脚本、按模板出文档的步骤；用到的那一条注明方法名。',
+          h(
+            'ul',
+            { class: 'apath-skills' },
+            skills.map((s) => h('li', {}, h('strong', { text: s.label }), h('span', { class: 'muted', text: ` ${s.lib} / ${s.skill}${s.loaded ? '' : ' · 本机没找到，暂未调用'}` }))),
+          ),
+        )
+      : pathStep('skill', '调用的 skill：这个身份没有接入现成的 skill 库（本机的 pm-skills 面向产品与增长，marketingskills 面向营销），趋势分析只按上面的分析思路写；可以在下面添加你自己的方法。'),
+    userSkillStep(ids),
+    pathStep('data', '趋势预测：重要度 ≥3 的条目还会作为每周 Wiki 趋势预测的材料（按领域关键词筛选，写趋势判断和置信度，并与上一期对比）。'),
+  ];
+  return [h('h3', { text: `「${p.name}」的分析路径` }), h('ol', { class: 'apath-steps' }, steps)];
+}
+
+/** 通用维度的分析路径：pane 为 general（全部）或 general:<大类> */
+function generalPath(pane) {
+  const cat = pane.startsWith('general:') ? pane.slice('general:'.length) : '';
+  const cats = (srcState.general?.categories ?? []).filter((c) => !cat || c.label === cat);
+  const ids = cats.flatMap((c) => c.topics ?? []);
+  const topics = (state.meta?.topics ?? []).filter((t) => ids.includes(t.id));
+  const groups = generalGroups(srcState.list.filter((s) => s.general)).filter((x) => !cat || x.label === cat);
+  const rows = groups.flatMap((x) => x.list);
+  const on = rows.filter((s) => s.enabled);
+  const name = cat || '通用维度';
+  const steps = [
+    pathStep('data', `信息源：${rows.length} 个，启用 ${on.length} 个——${countBy(on, GENERAL_KINDS) || '无'}。所有身份共用，切换身份不影响。`),
+    pathStep('rule', `打主题：按「${topics.map((t) => t.label).join('、')}」的关键词匹配；内容杂的综合栏目只保留命中这些关键词的文章。`),
+    pathStep('llm', '单条分析：和身份信息同一套，大模型写中文摘要和要点、打 1–5 分重要度，只依据原文。'),
+    pathStep('llm', '主题小结：写给不懂行的读者，固定四节——这周发生了什么 → 放到历史里看 → 政策在释放什么信号 → 接下来可能怎么走。历史对照只用广为人知的史实，不编数字；不给买卖建议。'),
+    pathStep(
+      'skill',
+      '「接下来可能怎么走」按下面的分析思路推演，每条推演附「看错的信号」：出现什么情况就说明这条判断不成立。通用维度不随身份变口吻，也不调用身份的 skill。',
+      ...topics.filter((t) => t.frame).map((t) => frameBlock(`${t.label}的分析思路`, t.frame)),
+    ),
+    userSkillStep(ids),
+  ];
+  return [h('h3', { text: `「${name}」的分析路径` }), h('ol', { class: 'apath-steps' }, steps)];
 }
 
 function renderAnalysisPath() {
   const box = $('analysis-path');
   if (!box) return;
-  const general = srcState.list.filter((s) => s.general);
-  const count = (g) => general.filter((s) => s.grp === g).length;
-  const frames = (state.meta?.topics ?? []).filter((t) => t.general && t.frame);
   const llm = state.meta?.llm;
-  const cards = ANALYSIS_PATH.map((m, i) =>
-    h(
-      'details',
-      { class: i < 2 ? 'apath-card wide' : 'apath-card', open: i < 2 ? '' : null },
-      h('summary', { text: m.title }),
-      m.general && general.length
-        ? h('p', { class: 'muted apath-note', text: `通用维度共 ${general.length} 个信息源：官方数据与讲话 ${count('reg')} 个，专业媒体 ${count('media')} 个，经济学家与投资人专栏 ${count('blog')} 个。` })
-        : null,
-      h('ol', { class: 'apath-steps' }, m.steps.map(pathStep)),
-      m.general && frames.length ? h('div', { class: 'apath-frames' }, frames.map((t) => h('div', {}, h('strong', { text: `${t.label}的分析思路` }), h('p', { class: 'muted', text: t.frame })))) : null,
-    ),
-  );
   box.replaceChildren(
-    h('h3', { text: '分析路径：信息怎么变成结论' }),
+    ...(srcState.pane ? generalPath(srcState.pane) : profilePath()),
     h(
       'p',
       { class: 'muted apath-note' },
-      '每一步标明靠什么完成：数据是取哪些材料，规则是本地程序（结果确定），大模型是交给模型写，方法库是把 skill 原文交给模型当方法参考。',
+      '标签说明：数据是取哪些材料，规则是本地程序（结果确定），大模型是交给模型写，方法库是交给模型参考的分析思路和 skill。',
       llm ? (llm.enabled ? `当前模型：${llm.model}。` : '当前没有配置模型：采集和打主题照常，分析、小结和趋势预测会跳过。') : '',
     ),
-    h('div', { class: 'apath-grid' }, ...cards),
-    renderSkillPanel(),
   );
 }
 
@@ -1229,13 +1242,28 @@ function skillScope(s) {
   return s.topics.map((id) => label.get(id) ?? id).join('、');
 }
 
+/** 新建方法时默认勾上当前选中那一块的主题 */
+function paneTopicIds() {
+  const pane = srcState.pane;
+  if (!pane) return (state.meta?.topics ?? []).filter((t) => !t.general).map((t) => t.id);
+  const cat = pane.startsWith('general:') ? pane.slice('general:'.length) : '';
+  return (srcState.general?.categories ?? []).filter((c) => !cat || c.label === cat).flatMap((c) => c.topics ?? []);
+}
+
 async function saveSkills(list) {
   const r = await api('/api/analysis-skills', { method: 'PUT', body: { skills: list } });
   skillState.list = r.skills;
   return r.skills;
 }
 
+function refreshSkills() {
+  renderSkillPanel();
+  renderAnalysisPath();
+}
+
 function renderSkillPanel() {
+  const box = $('my-skills');
+  if (!box) return;
   const lim = skillState.limits;
   const rows = skillState.list.map((s) =>
     skillState.editing === s.id
@@ -1253,12 +1281,12 @@ function renderSkillPanel() {
               } catch (err) {
                 toast(err.message);
               }
-              renderAnalysisPath();
+              refreshSkills();
             },
           }),
           h('span', { class: 'name', text: s.name }),
           h('span', { class: 'info', text: `适用：${skillScope(s)} · ${s.body.length} 字` }),
-          h('button', { type: 'button', class: 'link', text: '编辑', onclick: () => ((skillState.editing = s.id), renderAnalysisPath()) }),
+          h('button', { type: 'button', class: 'link', text: '编辑', onclick: () => ((skillState.editing = s.id), renderSkillPanel()) }),
           h('button', {
             type: 'button',
             class: 'link',
@@ -1270,36 +1298,34 @@ function renderSkillPanel() {
               } catch (err) {
                 toast(err.message);
               }
-              renderAnalysisPath();
+              refreshSkills();
             },
           }),
         ),
   );
   const adding = skillState.editing === 'new';
-  return h(
-    'div',
-    { class: 'uskill-panel' },
+  box.replaceChildren(
     h('h3', { text: '我的分析方法（skill）' }),
     h(
       'p',
       { class: 'muted apath-note' },
-      `把你常用的分析框架写成一段方法，或直接粘贴一份 SKILL.md（会读取开头的 name 和 description）。生成主题小结时，启用的方法会交给模型，它按方法推演，并在用到的那一条注明方法名；方法只当思路，不当资讯来源，也改不了小结的格式和引用要求。最多 ${lim.max} 个，每个正文最多 ${lim.body} 字。保存后，下次自动更新小结时生效；想马上看效果，到动态页对应主题点「更新」。`,
+      `把你常用的分析框架写成一段方法，或直接粘贴一份 SKILL.md（会读取开头的 name 和 description），勾选用在哪些主题上。生成这些主题的小结时，方法会和内置的分析思路、skill 一起交给模型；方法只当思路，不当资讯来源，也改不了小结的格式和引用要求。最多 ${lim.max} 个，每个正文最多 ${lim.body} 字。保存后，下次自动更新小结时生效；想马上看效果，到动态页对应主题点「更新」。`,
     ),
     ...(rows.length ? rows : [h('p', { class: 'empty', text: '还没有自己的分析方法。' })]),
     adding
       ? skillForm(null)
       : !skillState.editing && skillState.list.length < lim.max
-        ? h('button', { type: 'button', class: 'uskill-add', text: '添加分析方法', onclick: () => ((skillState.editing = 'new'), renderAnalysisPath()) })
+        ? h('button', { type: 'button', class: 'uskill-add', text: '添加分析方法', onclick: () => ((skillState.editing = 'new'), renderSkillPanel()) })
         : null,
   );
 }
 
 function skillForm(s) {
   const lim = skillState.limits;
-  const topics = [...(state.meta?.topics ?? [])].sort((a, b) => Number(b.general) - Number(a.general));
-  const picked = new Set(s?.topics ?? []);
+  const topics = [...(state.meta?.topics ?? [])].sort((a, b) => Number(a.general) - Number(b.general));
+  const picked = new Set(s ? s.topics : paneTopicIds());
   const counter = h('span', { class: 'muted', text: `${s?.body.length ?? 0} / ${lim.body} 字` });
-  const body = h('textarea', { name: 'body', rows: '10', required: true, placeholder: '例如：\n1. 先判断经济处在周期的哪个阶段（看增长和通胀的方向）\n2. 再看政策是加码还是退坡\n3. 最后看市场是否已经计入（估值和资金面）' });
+  const body = h('textarea', { name: 'body', rows: '10', required: true, placeholder: '例如：\n1. 先判断处在周期的哪个阶段\n2. 再看政策是加码还是退坡\n3. 最后看市场是否已经计入' });
   body.value = s?.body ?? '';
   body.addEventListener('input', () => (counter.textContent = `${body.value.length} / ${lim.body} 字`));
   const form = h(
@@ -1317,7 +1343,7 @@ function skillForm(s) {
           await saveSkills(next);
           skillState.editing = null;
           toast('已保存分析方法');
-          renderAnalysisPath();
+          refreshSkills();
         } catch (err) {
           toast(err.message);
         }
@@ -1335,7 +1361,7 @@ function skillForm(s) {
       'div',
       { class: 'user-actions' },
       h('button', { type: 'submit', text: '保存' }),
-      h('button', { type: 'button', class: 'ghost', text: '取消', onclick: () => ((skillState.editing = null), renderAnalysisPath()) }),
+      h('button', { type: 'button', class: 'ghost', text: '取消', onclick: () => ((skillState.editing = null), renderSkillPanel()) }),
       counter,
     ),
   );

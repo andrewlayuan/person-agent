@@ -23,6 +23,8 @@ export interface Lens {
   role: string;
   importance: string;
   angle: string;
+  /** 身份的分析思路（profiles.json 的 frame），只用于非通用主题的小结 */
+  frame?: string;
   topics: Topic[];
 }
 

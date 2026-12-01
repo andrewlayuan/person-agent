@@ -160,6 +160,13 @@ export function loadMarketingMethods(dir = defaultMarketingDir()): MethodKit {
   return kit;
 }
 
+/** 读 marketingskills/skills 下的一个文件，安全检查与 loadMarketingMethods 相同；读不到返回 null（雷达的身份分析方法用） */
+export function readMarketingFile(dir: string, rel: string): string | null {
+  const skills = path.join(dir, 'skills');
+  if (!plainDir(dir) || !plainDir(skills)) return null;
+  return readSafe(skills, fs.realpathSync(skills), rel);
+}
+
 /** 启动日志用：已加载的不同段落数 */
 export function countMethods(kit: MethodKit): number {
   return new Set(Object.values(kit).flatMap((l) => l!.map((s) => `${s.skill}:${s.heading}`))).size;

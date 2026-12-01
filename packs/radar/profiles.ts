@@ -7,6 +7,7 @@ import type { DB } from '../../packages/core/db.ts';
 import { loadSourceDefs } from './collect.ts';
 import { DEFAULT_PROFILE, inProfile, isGeneral, isLegacyProfileId, normalizeProfileId, profilesOf } from './profile-id.ts';
 import type { Lens, Topic } from './text.ts';
+import type { SkillRef } from './profile-skills.ts';
 
 export { DEFAULT_PROFILE, profilesOf };
 
@@ -26,6 +27,10 @@ export interface Profile {
   role: string;
   importance: string;
   angle: string;
+  /** 该身份主题小结的分析思路（专业人士常用的看法），写进「趋势分析」的要求 */
+  frame?: string;
+  /** 写主题小结时附进提示词的开源 skill 方法，见 profile-skills.ts */
+  digestSkills?: SkillRef[];
 }
 
 export interface GeneralCategory {
@@ -79,7 +84,7 @@ export function activeProfile(db: DB): Profile {
 /** 当前档案的分析口径 */
 export function lensFor(db: DB, topics: Topic[]): Lens {
   const p = activeProfile(db);
-  return { role: p.role, importance: p.importance, angle: p.angle, topics: topicsOfProfile(topics, p.id) };
+  return { role: p.role, importance: p.importance, angle: p.angle, frame: p.frame, topics: topicsOfProfile(topics, p.id) };
 }
 
 /** 信息源列表附带「是否属于当前档案」与「是否是通用源」：自定义源总是属于；内置源看 sources.json 里的归属 */

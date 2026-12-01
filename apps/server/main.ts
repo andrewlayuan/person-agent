@@ -23,9 +23,10 @@ import { DigestError, FOCUS_DIGEST, generateDigest, generateFocusDigest, getDige
 import { GROUPS, collectOnce, loadSourceDefs } from '../../packs/radar/collect.ts';
 import { SourceInputError, parseSourceInput, updateCustomSource } from '../../packs/radar/custom.ts';
 import type { SourceInput } from '../../packs/radar/custom.ts';
-import { ProfileError, activeProfile, applyProfile, getActiveProfile, lensFor, listProfiles, topicsOfProfile, withProfileFlag } from '../../packs/radar/profiles.ts';
+import { ProfileError, activeProfile, applyProfile, getActiveProfile, lensFor, listProfiles, loadProfiles, topicsOfProfile, withProfileFlag } from '../../packs/radar/profiles.ts';
 import { isGeneral } from '../../packs/radar/profile-id.ts';
-import { AnalysisSkillError, SKILL_LIMITS, getAnalysisSkills, setAnalysisSkills, skillsBlock, skillsForTopic } from '../../packs/radar/user-skills.ts';
+import { AnalysisSkillError, SKILL_LIMITS, getAnalysisSkills, setAnalysisSkills } from '../../packs/radar/user-skills.ts';
+import { digestSkillsResolver, loadProfileSkills } from '../../packs/radar/profile-skills.ts';
 import type { Lens, Topic } from '../../packs/radar/text.ts';
 import { enrichItem } from '../../packs/radar/enrich.ts';
 import { MAX_ADD, MAX_REVIEW_SKILLS, MAX_SELECTED, PmAdvisor, PmError } from '../../packs/pm/advisor.ts';
@@ -51,18 +52,21 @@ import { handleGrowthApi } from './growth-api.ts';
 
 const cfg = loadConfig({ requireAuth: true });
 const db = openDb(cfg.dbPath);
-// 自动分析与「我的关注」小结的背景：读者所在地（城市、时区）+ 画像与记忆；各主题小结只带所在地
+// 自动分析与「我的关注」小结的背景：读者所在地（城市、时区）+ 画像与记忆；各主题小结带所在地，
+// 以及分析方法：当前身份内置的开源 skill（profiles.json 的 digestSkills）+ 读者自己配置的方法
 const radar = new Radar(db, cfg, undefined, {
   analyzeContext: () => withUserInfo(getUserPrefs(db), userContext(db, 'analyze').text),
   digestContext: () => withUserInfo(getUserPrefs(db), userContext(db, 'digest').text),
   placeContext: () => userInfoBlock(getUserPrefs(db)),
-  digestSkills: (topicId) => skillsBlock(skillsForTopic(getAnalysisSkills(db), topicId)),
+  digestSkills: (topicId) => digestSkillsFor(topicId),
 });
 const skillKeeper = new SkillKeeper(db, radar.llm, { enabled: cfg.skillsEnabled, dailyCalls: cfg.skillDailyCalls });
 const keeper = new MemoryKeeper(db, radar.llm, { after: () => skillKeeper.notify() });
 const pmSkillsDir = defaultSkillsDir();
 const marketingDir = defaultMarketingDir();
 const marketingMethods = loadMarketingMethods(marketingDir);
+const profileSkills = loadProfileSkills(loadProfiles(), { pmDir: pmSkillsDir, marketingDir });
+const digestSkillsFor = digestSkillsResolver(db, radar.topics, profileSkills);
 const files = new AttachmentStore(db, path.join(cfg.dataDir, 'uploads'), radar.llm);
 const kbFiles = new KbFiles(db, path.join(cfg.dataDir, 'kb'), radar.llm);
 const kbExpander = new KbExpander(db, radar.llm, { enabled: cfg.kbExpand, dailyCalls: cfg.kbExpandDailyCalls, log: (s) => console.log(s) });
@@ -275,7 +279,11 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
     return sendJson(res, 200, {
       // frame 是通用维度小结用的分析思路，信息源页底部「分析路径」里展示
       topics: activeTopics().map((t) => ({ id: t.id, label: t.label, general: isGeneral(t), ...(isGeneral(t) && t.digestFrame ? { frame: t.digestFrame } : {}) })),
-      profile: (({ id, name, who, focus, why }) => ({ id, name, who, focus, why }))(activeProfile(db)),
+      // 信息源页底部「分析路径」用：重要度刻度、分析视角、分析思路，以及写主题小结时调用的开源 skill（loaded=false 表示本机没找到）
+      profile: (({ id, name, who, focus, why, role, importance, angle, frame }) => ({
+        id, name, who, focus, why, role, importance, angle, frame: frame ?? '',
+        skills: (profileSkills.get(id) ?? []).map(({ lib, skill, label, description, loaded }) => ({ lib, skill, label, description, loaded })),
+      }))(activeProfile(db)),
       groups: GROUPS,
       llm: { enabled: radar.llm.enabled, model: cfg.llm.model },
       reach: { enabled: radar.reach.enabled },
@@ -454,7 +462,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
         }
         return sendJson(res, 200, { digest });
       }
-      const skills = skillsBlock(skillsForTopic(getAnalysisSkills(db), topic!.id));
+      const skills = digestSkillsFor(topic!.id);
       return sendJson(res, 200, { digest: await generateDigest(db, radar.llm, topic!, activeLens(), profile, Date.now(), userInfoBlock(getUserPrefs(db)), skills) });
     } catch (e) {
       if (e instanceof DigestError) throw new HttpError(400, e.message);
@@ -771,6 +779,8 @@ server.listen(cfg.port, cfg.host, () => {
   console.log(`[opc] 产品顾问：${pm.skills.length ? `已加载 ${pm.skills.length} 个 pm-skills（${pmSkillsDir}）` : `未找到 pm-skills（${pmSkillsDir}），运行 scripts/setup-pm-skills.sh`}`);
   const nMethods = countMethods(marketingMethods);
   console.log(`[opc] 运营文案方法：${nMethods ? `已加载 marketingskills ${nMethods} 段（${marketingDir}）` : `未找到 marketingskills（${marketingDir}），运行 scripts/setup-marketingskills.sh`}`);
+  const ps = [...profileSkills.values()].flat();
+  console.log(`[opc] 身份分析方法：主题小结可调用 ${ps.filter((x) => x.loaded).length}/${ps.length} 个 skill${ps.some((x) => !x.loaded) ? `，未找到：${ps.filter((x) => !x.loaded).map((x) => `${x.lib}/${x.skill}`).join('、')}` : ''}`);
   console.log(`[opc] 模型：${radar.llm.enabled ? `DeepSeek ${cfg.llm.model}` : '未配置 DEEPSEEK_API_KEY，分析/翻译不可用'}；每 ${cfg.fetchIntervalMin} 分钟采集一次`);
   radar.startSchedule();
   keeper.start();

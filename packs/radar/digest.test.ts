@@ -116,6 +116,25 @@ test('generateDigest：传了读者所在地时带进提示词，只用于判断
   done();
 });
 
+test('generateDigest：身份主题的趋势分析按各身份自己的分析思路写；通用维度不用身份思路', async () => {
+  const { db, done } = tmpDb();
+  for (let i = 1; i <= 3; i++) add(db, i, 'llm');
+  for (let i = 1; i <= 3; i++) add(db, i, 'product', { source: 'lenny' });
+  for (let i = 1; i <= 3; i++) add(db, i, 'gen-macro', { source: 'stats-sjjd' });
+  const seen: Msg[][] = [];
+  const tech = lensOf(db, 'tech');
+  await generateDigest(db, fakeLlm(seen), byId('llm'), tech, 'tech');
+  const product = lensOf(db, 'product');
+  await generateDigest(db, fakeLlm(seen), byId('product'), product, 'product');
+  await generateDigest(db, fakeLlm(seen), byId('gen-macro'), product, 'product');
+  const [t, p, g] = seen.map((m) => m[1].content);
+  assert.ok(tech.frame && product.frame && tech.frame !== product.frame);
+  assert.ok(t.includes(`分析思路：${tech.frame}`) && !t.includes(product.frame!));
+  assert.ok(p.includes(`分析思路：${product.frame}`));
+  assert.ok(!g.includes(product.frame!), '通用维度用自己的 digestFrame');
+  done();
+});
+
 test('generateDigest：传了读者的分析方法时附在条目前；没传时提示词不变', async () => {
   const { db, done } = tmpDb();
   for (let i = 1; i <= 3; i++) add(db, i, 'gen-macro', { source: 'stats-sjjd' });
@@ -170,7 +189,7 @@ test('generateDigest：通用维度按「发生了什么→历史对照→政策
   await generateDigest(db, llm, byId('llm'), lensOf(db, 'tech'), 'tech');
   const other = calls.at(-1)!;
   assert.match(other.m[1].content, /「## 本期小结」3-5 条[\s\S]*「## 趋势分析」/, '身份主题保持原结构');
-  assert.doesNotMatch(other.m[1].content, /大白话|分析思路/);
+  assert.doesNotMatch(other.m[1].content, /大白话|看错的信号|按看楼市常用的五个方面/, '身份主题不用通用维度的写法与思路');
   assert.equal(other.o.maxTokens, 1500);
   done();
 });

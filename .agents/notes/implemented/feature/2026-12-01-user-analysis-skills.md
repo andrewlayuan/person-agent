@@ -8,7 +8,8 @@ Status: implemented
 
 ## 决策
 
-- 信息源页底部有一段静态说明「分析路径」，写在 [app.js](../../../../apps/server/public/app.js) 的 `ANALYSIS_PATH` 里。它逐个模块列出每一步，并按「数据 / 规则 / 大模型 / 方法库」标明靠什么完成。内容按代码核对过，没有的能力不写：比如明确写了「目前不会自动给历史预测打分」。通用维度那一块的分析思路不写死，取 `/api/meta` 的 `topics[].frame`，也就是 `digestFrame`，改 `topics.json` 后界面自动跟着变。
+- 信息源页底部有「分析路径」，逐步列出信息怎么变成结论，并按「数据 / 规则 / 大模型 / 方法库」标明每一步靠什么完成。最初版本一次列出所有模块（动态、通用、趋势预测、产品顾问、运营、合规、记忆），写在 `ANALYSIS_PATH` 常量里；现在改成只显示上面选中的那一块（某个身份，或全部通用 / 某个通用大类），由 [app.js](../../../../apps/server/public/app.js) 的 `profilePath()` / `generalPath()` 根据 `/api/meta` 生成，见[各身份的分析思路与内置 skill](2026-12-01-profile-digest-frames-and-skills.md)。通用维度的分析思路取 `/api/meta` 的 `topics[].frame`，也就是 `digestFrame`，改 `topics.json` 后界面自动跟着变。
+- 读者方法的编辑区单独放在分析路径下面（`#my-skills`，`renderSkillPanel()`）。新建方法时，默认勾上当前选中那一块的主题。
 - 读者的分析方法由 [user-skills.ts](../../../../packs/radar/user-skills.ts) 管理：
   - 存在 `prefs` 表的 `analysis_skills` 键里，整体替换，不需要迁移。
   - 每项包含 `id`、`name`、`body`、`topics`、`enabled`。`topics` 为空表示所有主题。
@@ -36,7 +37,7 @@ Status: implemented
 收益：读者能在信息源页看到每个模块的分析链路，分清哪些是规则、哪些靠模型、用了哪些方法库。读者还能把自己的框架接进主题小结，并能看到哪条结论用了哪个方法。
 
 代价：
-- `ANALYSIS_PATH` 是手写文案，模块流程变了要同步改。README 和这份记录都提醒了这一点。
+- 分析路径里的步骤文案（数字和主题来自 `/api/meta`，流程描述是手写的）写在 `profilePath()` / `generalPath()` 里，小结或分析流程变了要同步改。README 和这份记录都提醒了这一点。
 - 启用的方法会增加每次小结的提示词长度，最多多 8000 字。
 - 改了方法不会立刻重写已有小结：要等「距上次满 6 小时且有新条目」，或者手动点「更新」。界面上写明了这一点。
 
@@ -46,3 +47,4 @@ Status: implemented
 - [技能沉淀](2026-11-23-skill-crystallization.md)
 - [运营文案引用 marketingskills](2026-12-01-growth-marketingskills-methods.md)
 - [通用维度补充官方讲话与专栏信息源](2026-12-01-general-official-and-expert-sources.md)
+- [各身份的分析思路与内置 skill](2026-12-01-profile-digest-frames-and-skills.md)

@@ -113,7 +113,7 @@ export async function generateDigest(db: DB, llm: Llm, topic: Topic, lens: Lens,
     `下面是「${topic.label}」主题近 ${DIGEST_LIMITS.windowDays} 天的资讯${topic.hint ? `（${topic.hint}）` : ''}。请面向${sp(lens.role)}${lens.role}读者写这个主题的小结与趋势：
 1. 「## 本期小结」3-5 条，概括最重要的进展，每条一句话，句末用 [编号] 标注来源（可多个，如 [2][5]）。
 2. 「## 趋势分析」2-4 条：指出正在形成的方向、反复出现的信号或分歧，并说明${lens.angle}。每条都要有条目依据并标 [编号]；证据不足时写明「信号较弱」，不要预测具体数字或日期。
-`;
+${lens.frame ? `分析思路：${lens.frame}。\n` : ''}`;
   const content = await llm.chat(
     [
       { role: 'system', content: system },
