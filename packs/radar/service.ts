@@ -1,6 +1,7 @@
 import type { AppConfig } from '../../packages/core/config.ts';
 import type { DB } from '../../packages/core/db.ts';
-import { Llm } from '../../packages/core/llm.ts';
+import type { Llm } from '../../packages/core/llm.ts';
+import { Models } from '../../packages/core/models.ts';
 import { Reach } from '../../packages/core/reach.ts';
 import { analyzePending, retagPending, translatePendingTitles } from './analyze.ts';
 import { clusterRecent } from './cluster.ts';
@@ -51,7 +52,7 @@ export class Radar {
     db: DB,
     cfg: AppConfig,
     log: (s: string) => void = (s) => console.log(s),
-    opts: { analyzeContext?: () => string; digestContext?: () => string; placeContext?: () => string; digestSkills?: (topicId: string) => string } = {},
+    opts: { analyzeContext?: () => string; digestContext?: () => string; placeContext?: () => string; digestSkills?: (topicId: string) => string; llm?: Llm } = {},
   ) {
     this.db = db;
     this.cfg = cfg;
@@ -60,7 +61,7 @@ export class Radar {
     this.digestContext = opts.digestContext;
     this.placeContext = opts.placeContext;
     this.digestSkills = opts.digestSkills;
-    this.llm = new Llm(cfg.llm);
+    this.llm = opts.llm ?? new Models(cfg.models).flash;
     this.reach = new Reach();
     this.topics = loadTopics();
     this.matcher = new TopicMatcher(this.topics);

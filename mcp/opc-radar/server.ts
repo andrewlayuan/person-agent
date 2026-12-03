@@ -4,6 +4,10 @@ import readline from 'node:readline';
 import { loadConfig } from '../../packages/core/config.ts';
 import { openDb } from '../../packages/core/db.ts';
 import type { DB } from '../../packages/core/db.ts';
+import { FACTORS, INDICATOR_BY_ID } from '../../packs/data/catalog.ts';
+import { insightsView } from '../../packs/data/insights.ts';
+import { beijingDate } from '../../packs/data/service.ts';
+import { seriesOf } from '../../packs/data/store.ts';
 import { getDoc } from '../../packs/kb/docs.ts';
 import { searchKb } from '../../packs/kb/search.ts';
 import { KB_LIMITS } from '../../packs/kb/types.ts';
@@ -134,6 +138,31 @@ export const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'data_indicators',
+    description:
+      '七要素宏观数据目录（人口、经济、政策、社会文化环境、自然环境、技术、全球化）：每个维度下的指标 id、名称、单位、频率、是否年初累计、最新一期的值与验证状态，以及每个维度今年的分析总结（summary：origin=model 为模型基于这些数据写的分析，数字已核对过都出自数据；origin=rule 为规则生成的数据要点）；没有官方量化数据的维度给出说明。数据来自国家统计局、财政部、生态环境部、中国货币网、世界银行、OECD 的官方发布。只读。',
+    inputSchema: {
+      type: 'object',
+      properties: { factor: { type: 'string', enum: FACTORS.map((f) => f.id), description: `要素：${FACTORS.map((f) => `${f.id}=${f.label}`).join('，')}` } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'data_series',
+    description:
+      '读取一个指标的时间序列：[{period, value, status, sources:[{source, value, url, snippet}]}]。period 为 YYYY-MM（季度记在季末月）或 YYYY；status：confirmed=多个官方来源一致，single=单一官方来源，conflict=来源不一致（value 取主来源）。指标 id 用 data_indicators 查。只读。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', minLength: 1, maxLength: 60 },
+        from: { type: 'string', pattern: '^\\d{4}(-\\d{2})?$', description: '起始期（含），YYYY 或 YYYY-MM' },
+        to: { type: 'string', pattern: '^\\d{4}(-\\d{2})?$', description: '截止期（含），YYYY 或 YYYY-MM' },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 function num(v: unknown, def: number, min: number, max: number): number {
@@ -238,6 +267,71 @@ function wikiPage(d: DB, args: Record<string, unknown>): string {
   });
 }
 
+/** 服务还没启动过时库里没有数据表，给出可读的提示 */
+function dataQuery<T>(f: () => T): T {
+  try {
+    return f();
+  } catch (e) {
+    if (/no such table: data_/.test(String(e))) throw new Error('还没有七要素数据：请先启动天枢服务，等第一次采集完成（约 1 分钟后开始）。');
+    throw e;
+  }
+}
+
+function dataIndicators(d: DB, args: Record<string, unknown>): string {
+  const factors = args.factor === undefined ? FACTORS : FACTORS.filter((f) => f.id === args.factor);
+  if (!factors.length) throw new Error('要素不存在');
+  return dataQuery(() => {
+    const summaries = insightsView(d, Number(beijingDate(Date.now()).slice(0, 4)), { modelOk: true });
+    return JSON.stringify(
+      factors.map((f) => ({
+        factor: f.id,
+        label: f.label,
+        dims: f.dims.map((dim) => ({
+          name: dim.name,
+          ...(dim.note ? { note: dim.note } : {}),
+          ...(summaries[f.id]?.[dim.name] ? { summary: summaries[f.id][dim.name] } : {}),
+          indicators: (dim.indicators ?? []).map((id) => {
+            const def = INDICATOR_BY_ID.get(id)!;
+            const last = seriesOf(d, id).at(-1);
+            return {
+              id,
+              label: def.label,
+              unit: def.unit,
+              freq: def.freq,
+              cumulative: !!def.cum,
+              ...(def.note ? { note: def.note } : {}),
+              latest: last ? { period: last.period, value: last.value, status: last.status } : null,
+            };
+          }),
+        })),
+      })),
+    );
+  });
+}
+
+function dataSeries(d: DB, args: Record<string, unknown>): string {
+  const id = typeof args.id === 'string' ? args.id.trim() : '';
+  const def = INDICATOR_BY_ID.get(id);
+  if (!def) throw new Error('指标不存在，用 data_indicators 查看指标 id');
+  const period = (v: unknown, name: string) => {
+    if (v === undefined) return undefined;
+    if (typeof v !== 'string' || !/^\d{4}(-\d{2})?$/.test(v)) throw new Error(`${name} 需为 YYYY 或 YYYY-MM`);
+    return v;
+  };
+  const from = period(args.from, 'from');
+  const to = period(args.to, 'to');
+  // 「2026」作为截止期要包含 2026-12，作为起始期包含 2026-01
+  const list = dataQuery(() => seriesOf(d, id)).filter((p) => (!from || p.period >= from) && (!to || p.period <= (to.length === 4 ? `${to}-99` : to)));
+  return JSON.stringify({
+    id,
+    label: def.label,
+    unit: def.unit,
+    freq: def.freq,
+    cumulative: !!def.cum,
+    points: list.map((p) => ({ period: p.period, value: p.value, status: p.status, sources: p.sources.map((s) => ({ source: s.label, value: s.value, url: s.url, snippet: s.snippet })) })),
+  });
+}
+
 /** d 仅供测试注入；默认打开配置中的只读库 */
 export function callTool(name: string, args: Record<string, unknown>, d: DB = database()): string {
   switch (name) {
@@ -300,6 +394,10 @@ export function callTool(name: string, args: Record<string, unknown>, d: DB = da
       return wikiSearch(d, args);
     case 'wiki_page':
       return wikiPage(d, args);
+    case 'data_indicators':
+      return dataIndicators(d, args);
+    case 'data_series':
+      return dataSeries(d, args);
     default:
       throw new Error(`未知工具：${name}`);
   }

@@ -549,5 +549,14 @@ export function initCompliance({ h, api, toast, safeHref, openFeed, renderMarkdo
     await openNew(reviewId);
   }
 
-  return { load, refreshBadge, newFromReview };
+  /** 从其他页面打开某个产品（null 表示只打开产品列表，按现有选择）；工作区用它跳到判定与台账 */
+  async function openProduct(pid) {
+    if (pid != null) {
+      st.mode = 'product';
+      st.pid = Number(pid);
+    }
+    await load();
+  }
+
+  return { load, refreshBadge, newFromReview, openProduct };
 }

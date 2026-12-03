@@ -97,7 +97,7 @@ const routes = {
     { name: 'lean-canvas', group: '产品战略', description: 'd' }, { name: 'swot-analysis', label: 'SWOT 分析', group: '产品战略', description: 'd' }, { name: 'pre-mortem', group: '执行落地', description: 'd' }] },
   'GET /api/pm/reviews': { reviews: [] },
   'POST /api/pm/reviews': { id: 7 },
-  'GET /api/pm/reviews/7': { review: { id: 7, latest: 1, versions: [{ n: 1, source: 'ai_initial', created_at: Date.now(), note: null }], messages: [], updated_at: Date.now(), status: 'done', mode_label: '智能匹配', created_at: Date.now(), input: '一个足够长的点子描述', skills: ['lean-canvas'], content: '## 一句话结论\n- 有条件地做 [1]\n| a | b |\n|---|---|\n| 1 | 2 |', refs: [{ n: 1, url: 'https://a.com', title: 't', source: 's' }] } },
+  'GET /api/pm/reviews/7': { review: { id: 7, latest: 1, versions: [{ n: 1, source: 'ai_initial', created_at: Date.now(), note: null }], messages: [], updated_at: Date.now(), status: 'done', mode_label: '智能匹配', created_at: Date.now(), input: '一个足够长的点子描述', skills: ['lean-canvas'], workspace: { id: 1, name: '写作 App', alerts: 2 }, content: '## 一句话结论\n- 有条件地做 [1]\n| a | b |\n|---|---|\n| 1 | 2 |', refs: [{ n: 1, url: 'https://a.com', title: 't', source: 's' }] } },
   'GET /api/status': { state: { running: false }, stats: { today: 1, pending: 0 } },
   'GET /api/items': { items: [] },
   'GET /api/kb/source': { docId: null },
@@ -167,6 +167,9 @@ if (fs.existsSync(`${PUB}/growth.js`)) {
 if (fs.existsSync(`${PUB}/skills.js`)) {
   src = fs.readFileSync(`${PUB}/skills.js`, 'utf8').replace(/^export /gm, '') + '\n' + src.replace(/^import .* from '\.\/skills\.js';\n/m, '');
 }
+if (fs.existsSync(`${PUB}/data.js`)) {
+  src = fs.readFileSync(`${PUB}/data.js`, 'utf8').replace(/^export /gm, '') + '\n' + src.replace(/^import .* from '\.\/data\.js';\n/m, '');
+}
 if (fs.existsSync(`${PUB}/kb.js`)) {
   let kb = fs.readFileSync(`${PUB}/kb.js`, 'utf8').replace(/^export /gm, '').replace(/^import .* from '\.\/wiki\.js';\n/m, '');
   if (fs.existsSync(`${PUB}/wiki.js`)) kb = fs.readFileSync(`${PUB}/wiki.js`, 'utf8').replace(/^export /gm, '') + '\n' + kb;
@@ -177,12 +180,16 @@ if (fs.existsSync(`${PUB}/compliance.js`)) {
   if (fs.existsSync(`${PUB}/compliance-docs.js`)) cpSrc = fs.readFileSync(`${PUB}/compliance-docs.js`, 'utf8').replace(/^export /gm, '') + '\n' + cpSrc;
   src = cpSrc + '\n' + src.replace(/^import .* from '\.\/compliance\.js';\n/m, '');
 }
+if (fs.existsSync(`${PUB}/workspace.js`)) {
+  const wsSrc = fs.readFileSync(`${PUB}/workspace.js`, 'utf8').replace(/^export /gm, '');
+  src = wsSrc + '\n' + src.replace(/^import .* from '\.\/workspace\.js';\n/m, '');
+}
 vm.createContext(ctx);
 vm.runInContext(src + "\nwindow.proto = typeof proto === 'undefined' ? null : proto;", ctx, { filename: 'app.js' });
 const tick = () => new Promise((r) => setTimeout(r, 30));
 await tick();
 
-assert.deepEqual(tabList.children.filter((c) => c.tagName === 'BUTTON').map((c) => c.dataset.view), ['pm', 'intel', 'kb', 'memory', 'growth', 'compliance'], '已保存的顺序迁移为「情报」（动态/简报/信息源合并）并保留，缺的菜单按新默认顺序（运营、合规）补在后面');
+assert.deepEqual(tabList.children.filter((c) => c.tagName === 'BUTTON').map((c) => c.dataset.view), ['pm', 'intel', 'kb', 'memory', 'ws', 'growth', 'compliance'], '已保存的顺序迁移为「情报」（动态/简报/信息源合并）并保留，缺的菜单按新默认顺序（产品、运营、合规）补在后面');
 
 const $ = (id) => byId.get(id);
 const intelSub = (t) => ($('intel-tabs')?.children ?? []).find((b) => b.textContent === t);
@@ -251,7 +258,7 @@ const ev = await $('pm-form').fire('submit');
 await tick();
 assert.ok(ev.defaultPrevented, '提交不应刷新页面');
 const post = calls.find((c) => c.method === 'POST' && c.url === '/api/pm/reviews');
-assert.deepEqual(post.body, { input: '一个足够长的点子描述', presets: ['idea', 'redteam'], skills: ['swot-analysis'], useRadar: true });
+assert.deepEqual(post.body, { input: '一个足够长的点子描述', presets: ['idea', 'redteam'], skills: ['swot-analysis'], useRadar: true, deep: true });
 assert.equal($('pm-result').hidden, false, '结果区应显示');
 assert.equal($('pm-form').hidden, true, '打开评审后隐藏新建表单');
 assert.equal($('pm-new').hidden, false, '打开评审后显示「新建评审」');
@@ -2239,7 +2246,7 @@ const over = await intelTab.fire('dragover', { dataTransfer: dragData });
 assert.equal(over.defaultPrevented, true, '拖到标签上应允许放置');
 await intelTab.fire('drop', { dataTransfer: dragData });
 await kbTabDrag.fire('dragend', { dataTransfer: dragData });
-assert.deepEqual(order(), ['pm', 'kb', 'intel', 'memory', 'growth', 'compliance'], '拖动后菜单顺序应改变');
+assert.deepEqual(order(), ['pm', 'kb', 'intel', 'memory', 'ws', 'growth', 'compliance'], '拖动后菜单顺序应改变');
 assert.equal(store.get('opc.tabOrder.v2'), JSON.stringify(order()), '拖动后应保存顺序');
 await new Promise((r) => setTimeout(r, 260));
 await tab('memory').fire('click');
@@ -2247,7 +2254,7 @@ await tick();
 assert.equal($('view-memory').hidden, false, '拖动后点击仍应切换视图');
 const keyEv = await intelTab.fire('keydown', { key: 'ArrowRight', altKey: true });
 assert.equal(keyEv.defaultPrevented, true, 'Alt+方向键应被处理');
-assert.deepEqual(order(), ['pm', 'kb', 'memory', 'intel', 'growth', 'compliance'], 'Alt+→ 应把标签后移一位');
+assert.deepEqual(order(), ['pm', 'kb', 'memory', 'intel', 'ws', 'growth', 'compliance'], 'Alt+→ 应把标签后移一位');
 assert.equal(store.get('opc.tabOrder.v2'), JSON.stringify(order()), '键盘排序也应保存');
 assert.equal(store.get('opc.tabOrder'), '["memory","growth","kb"]', '旧键不再读写');
 console.log('✓ 顶部菜单：拖动排序、本地保存、键盘排序与点击兼容');
@@ -2312,7 +2319,7 @@ routes['GET /api/digest'] = (b, o) => (o.url.includes('topic=focus') ? FOCUS_DIG
 routes['POST /api/digest'] = (b) => (b.topic === 'focus' ? FOCUS_DIGEST : DIGEST('## 本期小结\n- 手动生成的内容'));
 routes['GET /api/sources'] = { sources: [] };
 await new Promise((r) => setTimeout(r, 260)); // 等键盘排序后的点击屏蔽结束
-assert.equal(tabs.length, 6, '顶部 6 个菜单');
+assert.equal(tabs.length, 7, '顶部 7 个菜单');
 assert.match(html, /data-view="intel"[^>]*>情报</, '合并后的菜单名为「情报」');
 await tabs.find((t) => t.dataset.view === 'pm').fire('click');
 await tick();
@@ -2322,7 +2329,7 @@ assert.match(css, /\.pm-tabs\[hidden\][^{]*\{\s*display:\s*none/, '.pm-tabs 设�
 await tabs.find((t) => t.dataset.view === 'intel').fire('click');
 await tick();
 assert.equal($('intel-tabs').hidden, false);
-assert.deepEqual($('intel-tabs').children.map((b) => b.textContent), ['动态', '信息源']);
+assert.deepEqual($('intel-tabs').children.map((b) => b.textContent), ['动态', '数据', '信息源']);
 assert.ok(tabs.find((t) => t.dataset.view === 'intel').className.includes('on'), '情报菜单高亮');
 assert.equal($('view-brief'), undefined, '不再有单独的简报页');
 await intelSub('信息源').fire('click');
@@ -2338,6 +2345,94 @@ await goIntel('动态');
 assert.equal($('view-feed').hidden, false);
 assert.equal($('q').hidden, false);
 console.log('✓ 情报菜单：动态 / 信息源子标签切换');
+
+// 情报 → 数据：概览（各维度分析总结 + 关键数字）、要素页（左总结右卡片）、验证状态、出处、趋势图、年份、立即更新、导出
+{
+  const all = (el) => (el?.children ?? []).flatMap((c) => (c instanceof El ? [c, ...all(c)] : []));
+  const pt = (period, value, status, sources) => ({ period, value, status, sources });
+  const nbs = (v) => ({ source: 'nbs', label: '国家统计局', value: v, url: 'https://www.stats.gov.cn/sj/zxfb/t1.html', snippet: '<b>全国居民消费价格同比上涨</b>', published_at: '2026-11-10' });
+  const oecd = (v) => ({ source: 'oecd', label: 'OECD', value: v, url: 'javascript:alert(1)', snippet: '', published_at: null });
+  const cpi = { id: 'cpi_yoy', label: 'CPI 同比', unit: '%', freq: 'month', sources: ['nbs', 'oecd'], decimals: 1, points: [pt('2026-09', 0.3, 'confirmed', [nbs(0.3), oecd(0.3)]), pt('2026-10', 0.2, 'conflict', [nbs(0.2), oecd(0.5)])] };
+  cpi.latest = cpi.points[1];
+  cpi.prev = cpi.points[0];
+  const pop = { id: 'population', label: '年末全国人口', unit: '万人', freq: 'year', sources: ['nbs-gb'], decimals: 0, points: [], latest: null, prev: null };
+  let year = 2026;
+  let running = false;
+  const INS = { economy: { 通货膨胀率: { headline: '物价低位<b>回升</b>', points: ['CPI 同比 0.2%，低于上月', '核心 CPI 平稳'], origin: 'model', basis: '数据截至2026年10月', at: now, stale: true } } };
+  routes['GET /api/data'] = (b, o) => {
+    year = Number(new URL(o.url, 'http://x').searchParams.get('year') ?? 2026);
+    return {
+      year,
+      years: [2026, 2025],
+      factors: [
+        { id: 'economy', label: '经济', dims: [{ name: '通货膨胀率', indicators: ['cpi_yoy'] }] },
+        { id: 'population', label: '人口', dims: [{ name: '人口总量', indicators: ['population'] }, { name: '种族构成', note: '只在人口普查中公布' }] },
+      ],
+      indicators: year === 2026 ? [cpi, pop] : [{ ...cpi, points: [], latest: null, prev: null }, pop],
+      insights: year === 2026 ? INS : {},
+      llm: true,
+      sources: [{ id: 'nbs', label: '国家统计局', last_run_at: now, last_ok_at: now - 1, last_error: '网站返回了反爬验证页' }],
+      state: { running, phase: running ? '国家统计局' : 'idle', lastFinishedAt: null, lastResult: null },
+    };
+  };
+  routes['POST /api/data/run'] = () => ((running = true), { message: '已开始更新' });
+  await goIntel('数据');
+  assert.equal($('view-data').hidden, false);
+  assert.equal($('view-feed').hidden, true);
+  assert.equal($('q').hidden, true, '数据页不显示动态的搜索框');
+  assert.ok(calls.some((c) => c.url === '/api/data'), '进入数据页时加载');
+  // 概览：各维度的分析总结 + 关键数字，不画图
+  let text = $('data').textContent;
+  assert.match(text, /经济.*通货膨胀率.*模型分析 · 待刷新数据截至2026年10月物价低位<b>回升<\/b>CPI 同比 0\.2%，低于上月核心 CPI 平稳/s, '标签、数据截至、标题与要点（标题原样作为文本）');
+  assert.match(text, /CPI 同比0\.2%2026 年 10 月/, '关键数字');
+  assert.match(text, /未纳入监测：人口总量（2026 年暂无数据）；种族构成（只在人口普查中公布）/, '没有数据的维度合成一行写原因');
+  assert.match(text, /由模型根据数据生成，其中的数字都与数据核对过/);
+  assert.match(text, /数据来源 1 个 · 1 个最近失败/);
+  assert.match(text, /失败：网站返回了反爬验证页/, '最近一次失败的来源显示原因');
+  assert.ok(!all($('data')).some((e) => e.tagName === 'CIRCLE'), '概览不画趋势图');
+  assert.ok(!all($('data')).some((e) => e.tagName === 'B'), '模型输出不当作 HTML');
+  let links = all($('data')).filter((e) => e.tagName === 'A');
+  assert.deepEqual(links.filter((a) => a.className === 'dt-export').map((a) => a.attrs.href), ['/api/data/export?format=csv', '/api/data/export?format=json']);
+  // 点关键数字：进入该要素，左总结、右卡片
+  await all($('data')).find((e) => e.className === 'dt-key').fire('click');
+  assert.ok(all($('data')).find((e) => e.tagName === 'BUTTON' && e.textContent === '经济').className.includes('on'), '要素导航高亮');
+  text = $('data').textContent;
+  assert.match(text, /通货膨胀率模型分析 · 待刷新.*CPI 同比月度0\.2%2026 年 10 月来源不一致/s, '维度总结在前，卡片在后');
+  assert.match(text, /较上期（2026 年 9 月）−0\.1 个百分点/);
+  assert.match(text, /“<b>全国居民消费价格同比上涨<\/b>”/, '出处片段原样作为文本显示');
+  links = all($('data')).filter((e) => e.tagName === 'A');
+  assert.ok(links.some((a) => a.attrs.href === 'https://www.stats.gov.cn/sj/zxfb/t1.html'), '出处链接');
+  assert.ok(!links.some((a) => /javascript/.test(a.attrs.href)), '非 http(s) 的出处不生成链接');
+  const dots = all($('data')).filter((e) => e.tagName === 'CIRCLE');
+  assert.equal(dots.length, 2, '今年有数据的两个月各一个点');
+  assert.ok(dots[1].className.includes('conflict') && dots[1].className.includes('on'), '最新一期默认选中，来源不一致标红');
+  assert.ok(all($('data')).some((e) => e.tagName === 'POLYLINE'), '相邻月份连线');
+  await dots[0].fire('click');
+  assert.match($('data').textContent, /2026 年 9 月 出处（2 个来源）/, '点选图上的期，出处跟着切换');
+  // 要素切换
+  await all($('data')).find((e) => e.tagName === 'BUTTON' && e.textContent === '人口').fire('click');
+  assert.doesNotMatch($('data').textContent, /CPI 同比/);
+  assert.match($('data').textContent, /人口.*未纳入监测：人口总量（2026 年暂无数据）/s);
+  await all($('data')).find((e) => e.tagName === 'BUTTON' && e.textContent === '概览').fire('click');
+  assert.ok(all($('data')).some((e) => e.className === 'dt-ov'));
+  // 立即更新：后台运行，按钮显示进度
+  const runBtn = all($('data')).find((e) => e.tagName === 'BUTTON' && e.textContent === '立即更新');
+  await runBtn.fire('click');
+  await tick();
+  assert.ok(calls.some((c) => c.method === 'POST' && c.url === '/api/data/run'));
+  assert.equal($('toast').textContent, '已开始更新');
+  assert.ok(all($('data')).some((e) => e.tagName === 'BUTTON' && 'disabled' in e.attrs && /正在更新：国家统计局/.test(e.textContent)));
+  running = false;
+  // 年份切换
+  const sel = all($('data')).find((e) => e.tagName === 'SELECT');
+  sel.value = '2025';
+  await sel.fire('change', { target: sel });
+  await tick();
+  assert.ok(calls.some((c) => c.url === '/api/data?year=2025'));
+  assert.match($('data').textContent, /未纳入监测：通货膨胀率（2025 年暂无数据）/);
+  await goIntel('动态');
+}
+console.log('✓ 情报 → 数据：概览总结与关键数字、要素页卡片、验证状态、出处、趋势图、更新、年份');
 
 // 动态：选中主题就在该主题下显示小结与趋势，不用再切到单独的简报页
 const topicChip = (t) => $('topics').children.find((c) => c.textContent === t);
@@ -2626,7 +2721,7 @@ console.log('✓ 主题内小结与趋势：自动取数、来源折叠、手动
   routes['PATCH /api/compliance/items/31'] = (b) => ({ item: { ...D3.items[0], ...b } });
   routes['PATCH /api/compliance/items/33'] = () => ({ item: { ...D3.items[2], stale: false } });
   routes['GET /api/compliance/reminders'] = { reminders: [{ itemId: 31 }, { itemId: 32 }] };
-  assert.deepEqual(tabs.map((t) => t.dataset.view), ['intel', 'kb', 'pm', 'growth', 'compliance', 'memory'], 'HTML 默认顺序：情报、知识库、产品顾问、运营、合规、我的记忆');
+  assert.deepEqual(tabs.map((t) => t.dataset.view), ['intel', 'kb', 'pm', 'ws', 'growth', 'compliance', 'memory'], 'HTML 默认顺序：情报、知识库、产品顾问、产品、运营、合规、我的记忆');
   const cpTab = tabs.find((t) => t.dataset.view === 'compliance');
   await new Promise((r) => setTimeout(r, 260));
   await cpTab.fire('click');
@@ -3120,6 +3215,78 @@ console.log('✓ 主题内小结与趋势：自动取数、来源折叠、手动
   assert.equal(grTabs()[1], '发布页 / 应用商店 · 通过');
   assert.match($('gr-main').textContent, /没有发现语境问题/);
   console.log('✓ 运营：新建投放、逐平台生成、失败重试、高亮、替换、保留、定稿拦截、复制、导出、历史');
+}
+
+// ---------------- 产品工作区 ----------------
+{
+  const WS = {
+    product: { id: 1, name: '写作 App', description: '帮人写稿', review_id: 7, created_at: now, updated_at: now },
+    assessment: { id: 1, created_at: now, required: 2, maybe: 1 },
+    ledger: { total: 3, open: 2, stale: 1 },
+    watch: ['Notion'], watch_at: now,
+    reviews: [{ id: 7, status: 'done', mode: 'idea', input: '帮律所写稿', updated_at: now, latest_n: 2, protos: 1, attached_at: now }],
+    campaigns: [{ id: 51, name: '首发投放', updated_at: now, copies: 2, finals: 1 }],
+    alerts: [
+      { id: 1, product_id: 1, kind: 'reg', item_id: 9, reason: '可能影响：隐私政策（命中：个人信息）', status: 'open', created_at: now, closed_at: null, review_id: null, message_id: null, title: '个人信息保护新规', url: 'https://x.gov/a', source_id: 'cac-wxfg', published_at: now },
+      { id: 2, product_id: 1, kind: 'competitor', item_id: 10, reason: '命中关注词：Notion', status: 'open', created_at: now, closed_at: null, review_id: null, message_id: null, title: 'Notion 发布新功能', url: 'https://notion.so/blog', source_id: '36kr', published_at: now },
+    ],
+  };
+  routes['GET /api/workspace/products'] = { products: [{ id: 1, name: '写作 App', updated_at: now, required: 2, open: 2, reviews: 1, ws_alerts: 2 }], open: 2 };
+  routes['GET /api/workspace/products/1'] = () => structuredClone(WS);
+  routes['PUT /api/workspace/products/1/watch'] = (b) => ((WS.watch = b.terms), { ...structuredClone(WS), watch_at: now });
+  routes['POST /api/workspace/alerts/2/apply'] = () => { WS.alerts = WS.alerts.filter((a) => a.id !== 2); return { messageId: 88 }; };
+  routes['POST /api/workspace/alerts/1/dismiss'] = () => { WS.alerts = WS.alerts.filter((a) => a.id !== 1); return { ok: true }; };
+  routes['POST /api/workspace/products/1/reviews/7/risk'] = { version: 3 };
+
+
+  const wsTab = tabs.find((t) => t.dataset.view === 'ws');
+  await new Promise((r) => setTimeout(r, 260));
+  await wsTab.fire('click');
+  await tick();
+  assert.equal($('view-ws').hidden, false, '产品工作区可见');
+  const main = () => $('ws-main').textContent;
+  assert.match(main(), /写作 App/);
+  assert.match(main(), /提醒（2）/);
+  assert.match(main(), /可能影响：隐私政策/);
+  assert.match(main(), /Notion 发布新功能/);
+  assert.match(main(), /最新 v2/);
+  assert.match(main(), /首发投放/);
+  assert.ok(walk($('ws-main')).some((el) => el.tagName === 'A' && el.attrs.href === 'https://notion.so/blog'), '情报标题可打开原文');
+  const badge = wsTab.children.find((c) => cls('tab-badge')(c));
+  assert.equal(badge?.textContent, '2', '菜单角标显示未处理提醒数');
+
+  const sel = walk($('ws-main')).find((el) => el.tagName === 'SELECT' && el.attrs['aria-label'] === '选择要更新的评审');
+  sel.value = '7';
+  await sel.fire('change');
+  const apply = walk($('ws-main')).find((el) => el.tagName === 'BUTTON' && el.textContent === '让评审更新假设');
+  await apply.fire('click');
+  await tick();
+  assert.deepEqual(calls.filter((c) => c.url.includes('/alerts/2/apply')).map((c) => c.body), [{ reviewId: 7 }]);
+  assert.doesNotMatch(main(), /Notion 发布新功能/, '处理后的竞品提醒从列表消失');
+  assert.equal($('view-pm').hidden, false, '处理后跳到对应评审');
+  await tick();
+  assert.match($('pm-result').textContent, /所属产品：\s*写作 App/, '评审页显示所属产品并带竞品提醒数');
+
+  await wsTab.fire('click');
+  await tick();
+  const dismiss = walk($('ws-main')).find((el) => el.tagName === 'BUTTON' && el.textContent === '忽略');
+  await dismiss.fire('click');
+  await tick();
+  assert.match(main(), /暂无提醒/);
+
+  const input = walk($('ws-main')).find((el) => cls('ws-watch')(el));
+  input.value = 'Notion，飞书';
+  await input.fire('input');
+  const save = walk($('ws-main')).find((el) => el.tagName === 'BUTTON' && el.textContent === '保存关注词');
+  await save.fire('click');
+  await tick();
+  assert.deepEqual(calls.filter((c) => c.url.includes('/watch')).map((c) => c.body), [{ terms: ['Notion', '飞书'] }]);
+
+  const risk = walk($('ws-main')).find((el) => el.tagName === 'BUTTON' && el.textContent === '把合规风险写进 PRD');
+  await risk.fire('click');
+  await tick();
+  assert.equal(calls.filter((c) => c.url.endsWith('/reviews/7/risk')).length, 1);
+  console.log('✓ 产品工作区：产品列表、提醒角标、竞品提醒交给评审、忽略、关注词、合规风险写回 PRD');
 }
 
 console.log('ALL PASS');

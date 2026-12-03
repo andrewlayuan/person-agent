@@ -15,6 +15,7 @@ import { exportKb } from '../../packs/kb/export.ts';
 import type { Expansion, KbExpander } from '../../packs/kb/expand.ts';
 import { ExtractError } from '../../packs/pm/extract.ts';
 import { decodeHtml } from '../../packs/pm/html.ts';
+import { StyleError, exemplarOf, setExemplar } from '../../packs/pm/style.ts';
 import { HttpError, contentDisposition, readBodyToFile, readJson, sendJson } from './http.ts';
 
 export interface KbApiDeps {
@@ -332,7 +333,7 @@ async function route(deps: KbApiDeps, req: http.IncomingMessage, res: http.Serve
   if (m && method === 'GET') {
     const id = idOf(m[1]);
     safeRefresh(db);
-    sendJson(res, 200, view(db, id));
+    sendJson(res, 200, { ...view(db, id), exemplar: exemplarOf(db, id) });
     return true;
   }
   if (m && method === 'PATCH') {
@@ -346,6 +347,19 @@ async function route(deps: KbApiDeps, req: http.IncomingMessage, res: http.Serve
     const { storage } = deleteDoc(db, idOf(m[1]));
     files.unlink(storage);
     sendJson(res, 200, { ok: true });
+    return true;
+  }
+  m = p.match(/^\/api\/kb\/docs\/(\d+)\/exemplar$/);
+  if (m && method === 'POST') {
+    const id = idOf(m[1]);
+    const body = await readJson(req, 1024);
+    try {
+      setExemplar(db, id, body.kind ?? null);
+    } catch (e) {
+      if (e instanceof StyleError) throw new HttpError(e.status, e.message);
+      throw e;
+    }
+    sendJson(res, 200, { ok: true, exemplar: exemplarOf(db, id) });
     return true;
   }
   m = p.match(/^\/api\/kb\/docs\/(\d+)\/preview$/);

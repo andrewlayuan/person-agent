@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { after, test } from 'node:test';
-import { HttpError, clientIp, contentDisposition, readBodyToFile } from './http.ts';
+import { HttpError, clientIp, contentDisposition, readBodyToFile, staticFor } from './http.ts';
 
 const dirs: string[] = [];
 after(() => {
@@ -95,4 +95,16 @@ test('contentDisposition：RFC 5987 编码（含 \' ( ) *），ASCII 兜底名�
   assert.equal(contentDisposition("it's (1)*.pdf", false), "attachment; filename=\"file\"; filename*=UTF-8''it%27s%20%281%29%2A.pdf");
   assert.equal(contentDisposition('调研 😀.png', true), "inline; filename=\"file\"; filename*=UTF-8''%E8%B0%83%E7%A0%94%20%F0%9F%98%80.png");
   assert.doesNotMatch(contentDisposition('a\r\nSet-Cookie: x', false), /[\r\n]/);
+});
+
+test('静态白名单：页面和前端模块引用的脚本、样式都能访问', () => {
+  const pub = path.join(path.dirname(new URL(import.meta.url).pathname), 'public');
+  const refs = new Set<string>();
+  for (const f of fs.readdirSync(pub).filter((n) => /\.(js|html)$/.test(n))) {
+    const src = fs.readFileSync(path.join(pub, f), 'utf8');
+    for (const m of src.matchAll(/from '\.\/([\w-]+\.js)'/g)) refs.add(`/${m[1]}`);
+    for (const m of src.matchAll(/(?:src|href)="\/([\w-]+\.(?:js|css))"/g)) refs.add(`/${m[1]}`);
+  }
+  assert.ok(refs.has('/data.js') && refs.has('/growth.js'));
+  for (const r of refs) assert.ok(staticFor(r), `${r} 不在静态白名单里，浏览器会 404`);
 });

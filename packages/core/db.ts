@@ -639,6 +639,99 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (profile, topic)
   );
   `,
+  // 20：「情报 → 数据」七要素指标。同一指标同一期可有多个来源（交叉验证）；data_docs 记已解析的官方发布，避免重复抓取
+  `
+  CREATE TABLE data_points (
+    indicator TEXT NOT NULL,
+    period TEXT NOT NULL,
+    source TEXT NOT NULL,
+    value REAL NOT NULL,
+    url TEXT NOT NULL,
+    snippet TEXT NOT NULL DEFAULT '',
+    published_at TEXT,
+    fetched_at INTEGER NOT NULL,
+    PRIMARY KEY (indicator, period, source)
+  );
+  CREATE TABLE data_docs (
+    url TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    title TEXT NOT NULL,
+    published_at TEXT,
+    points INTEGER NOT NULL DEFAULT 0,
+    tries INTEGER NOT NULL DEFAULT 0,
+    fails INTEGER NOT NULL DEFAULT 0,
+    fetched_at INTEGER NOT NULL
+  );
+  CREATE TABLE data_sources (
+    id TEXT PRIMARY KEY,
+    last_run_at INTEGER,
+    last_ok_at INTEGER,
+    last_error TEXT,
+    points INTEGER NOT NULL DEFAULT 0,
+    backfill_year INTEGER
+  );
+  `,
+  // 21：七要素各维度的分析总结（按年份、要素存；input_hash 为生成时所用数据的摘要，tried_* 记最近一次尝试，用于失败后的重试间隔）
+  `
+  CREATE TABLE data_insights (
+    year INTEGER NOT NULL,
+    factor TEXT NOT NULL,
+    input_hash TEXT,
+    dims TEXT NOT NULL DEFAULT '[]',
+    created_at INTEGER,
+    tried_hash TEXT,
+    tried_at INTEGER,
+    error TEXT,
+    PRIMARY KEY (year, factor)
+  );
+  `,
+  // 22：产品评审的证据（雷达情报、知识库、官方数据、竞品网页统一编号的 JSON 数组；旧评审为空，按 item_ids 还原）；
+  // 首版多轮生成的当前阶段（plan / draft / critique / revise / check，完成后清空）与红队意见（JSON）
+  `
+  ALTER TABLE pm_reviews ADD COLUMN evidence TEXT;
+  ALTER TABLE pm_reviews ADD COLUMN stage TEXT;
+  ALTER TABLE pm_reviews ADD COLUMN critique TEXT;
+  -- 写作范例：知识库里被标为 PRD / 评审范例的资料，写作时作为结构和文风参考
+  CREATE TABLE pm_exemplars (
+    doc_id INTEGER PRIMARY KEY REFERENCES kb_docs(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('prd', 'review')),
+    created_at INTEGER NOT NULL
+  );
+  -- 评审里拍板的决定：对应一条手动「决定」记忆；记忆删除时一并删除
+  CREATE TABLE pm_decisions (
+    memory_id INTEGER PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,
+    review_id INTEGER NOT NULL REFERENCES pm_reviews(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX pm_decisions_review ON pm_decisions(review_id, created_at);
+  -- 产品工作区：一个评审最多挂到一个产品（合规产品 cp_products 即工作区）；回填原来建产品时带入的评审
+  CREATE TABLE ws_reviews (
+    review_id INTEGER PRIMARY KEY REFERENCES pm_reviews(id) ON DELETE CASCADE,
+    product_id INTEGER NOT NULL REFERENCES cp_products(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX ws_reviews_product ON ws_reviews(product_id, created_at);
+  INSERT INTO ws_reviews(review_id, product_id, created_at)
+    SELECT review_id, min(id), min(created_at) FROM cp_products WHERE review_id IS NOT NULL GROUP BY review_id;
+  -- 竞品关注词（JSON 数组）与开始关注的时间
+  ALTER TABLE cp_products ADD COLUMN watch TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE cp_products ADD COLUMN watch_at INTEGER;
+  -- 工作区提醒：reg 为可能影响产品的新规（重新判定后自动关闭），competitor 为命中关注词的竞品动态
+  CREATE TABLE ws_alerts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL REFERENCES cp_products(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('reg', 'competitor')),
+    item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    reason TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done', 'dismissed')),
+    created_at INTEGER NOT NULL,
+    closed_at INTEGER,
+    review_id INTEGER REFERENCES pm_reviews(id) ON DELETE SET NULL,
+    message_id INTEGER,
+    UNIQUE (product_id, kind, item_id)
+  );
+  CREATE INDEX ws_alerts_open ON ws_alerts(status, product_id);
+  `,
 ];
 
 export type DB = DatabaseSync;

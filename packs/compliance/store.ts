@@ -83,10 +83,17 @@ export function createProduct(db: DB, input: { name: unknown; description?: unkn
     if (!r) throw new CpError(404, '评审不存在');
     if (!description) description = [...String(r.input)].slice(0, DESC_MAX).join('');
   }
-  return Number(
-    db.prepare('INSERT INTO cp_products(name, description, review_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
-      .run(name, description, reviewId ?? null, now, now).lastInsertRowid,
-  );
+  return tx(db, () => {
+    const id = Number(
+      db.prepare('INSERT INTO cp_products(name, description, review_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
+        .run(name, description, reviewId ?? null, now, now).lastInsertRowid,
+    );
+    // 带评审建产品时把评审挂进该产品的工作区；评审已在别的产品下时保持原样
+    if (reviewId !== undefined && reviewId !== null) {
+      db.prepare('INSERT INTO ws_reviews(review_id, product_id, created_at) VALUES (?, ?, ?) ON CONFLICT(review_id) DO NOTHING').run(reviewId, id, now);
+    }
+    return id;
+  });
 }
 
 export function updateProduct(db: DB, id: number, patch: { name?: unknown; description?: unknown }, now = Date.now()): void {

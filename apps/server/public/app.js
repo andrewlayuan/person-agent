@@ -4,11 +4,13 @@ import { diffNodes, initPmDiff } from './pm-diff.js';
 import { initCompliance } from './compliance.js';
 import { initGrowth } from './growth.js';
 import { initSkills } from './skills.js';
+import { initData } from './data.js';
+import { initWorkspace } from './workspace.js';
 // 所有外部数据只通过 textContent 写入 DOM，链接只接受 http(s)
 const $ = (id) => document.getElementById(id);
-const TAB_VIEWS = ['intel', 'kb', 'pm', 'growth', 'compliance', 'memory'];
-/** 「情报」菜单下的子页面：动态（各主题的小结与趋势在这里）、信息源 */
-const INTEL_TABS = [['feed', '动态'], ['sources', '信息源']];
+const TAB_VIEWS = ['intel', 'kb', 'pm', 'ws', 'growth', 'compliance', 'memory'];
+/** 「情报」菜单下的子页面：动态（各主题的小结与趋势在这里）、数据（七要素指标）、信息源 */
+const INTEL_TABS = [['feed', '动态'], ['data', '数据'], ['sources', '信息源']];
 const isIntel = (v) => INTEL_TABS.some(([k]) => k === v);
 // 旧版本把动态/简报/信息源存成三个菜单（简报已并入动态各主题下），迁移顺序时仍认得这些名字
 const isLegacyIntel = (v) => isIntel(v) || v === 'brief';
@@ -830,7 +832,8 @@ function renderMarkdown(content, refList = [], opts = {}) {
       nodes.push(h('p', {}, inline(line)));
     }
   }
-  if (refList.length) {
+  // 新评审的正文自带「## 出处」（编号可点开原文），不再重复列来源
+  if (refList.length && !/^## 出处\s*$/m.test(content)) {
     nodes.push(h('div', { class: 'refs' }, h('div', { text: '来源' }), h('ol', {}, refList.map((x) => h('li', {}, extLink(x.url, x.title), h('span', { text: ` · ${x.source}` }))))));
   }
   return nodes;
@@ -1386,6 +1389,8 @@ const pm = {
   draft: { id: 0, text: '', revise: false, skills: [], pick: false },
   dom: null,
   sig: {},
+  /** 「范例与决定」展开着的评审 id，重绘后保持展开 */
+  styleOpen: null,
 };
 
 const PM_TABS = [['doc', '文档'], ['chat', '对话'], ['proto', '原型']];
@@ -1755,7 +1760,112 @@ function renderHead(r) {
           }),
         )
       : null,
+    r.status === 'done' ? renderStyle(r) : null,
+    renderWorkspaceChip(r),
   ];
+}
+
+/** 跳到某个产品的工作区（顶部菜单 + 选中该产品） */
+function goWorkspace(pid) {
+  if (!pid) return show('ws');
+  show('ws', { skipLoad: true });
+  ws.open(pid);
+}
+
+/** 评审所属的产品工作区；没有挂载时不显示 */
+function renderWorkspaceChip(r) {
+  const w = r.workspace;
+  if (!w) return null;
+  return h('p', { class: 'pm-ws' },
+    h('span', { class: 'muted', text: '所属产品：' }),
+    h('button', { type: 'button', class: 'link', text: w.name, onclick: () => goWorkspace(w.id) }),
+    w.alerts ? h('span', { class: 'ws-warn', text: ` · ${w.alerts} 条竞品动态待处理` }) : null,
+  );
+}
+
+/** 范例与决定：把评审标为写作范例；记下评审里拍板的决定（存成「决定」记忆，之后的评审会对照） */
+function renderStyle(r) {
+  const ds = r.decisions || [];
+  const sel = h(
+    'select',
+    { 'aria-label': '写作范例' },
+    h('option', { value: '', text: '不作为范例' }),
+    h('option', { value: 'prd', text: '标为 PRD 范例' }),
+    h('option', { value: 'review', text: '标为评审范例' }),
+  );
+  sel.value = r.exemplar || '';
+  sel.onchange = async () => {
+    sel.disabled = true;
+    try {
+      await api(`/api/pm/reviews/${r.id}/exemplar`, { method: 'POST', body: { kind: sel.value || null } });
+      toast(sel.value ? '已标为范例：之后写同类文档会参考它的结构和文风' : '已取消范例');
+      await openReview(r.id);
+    } catch (e) {
+      toast(e.message);
+      sel.value = r.exemplar || '';
+      sel.disabled = false;
+    }
+  };
+  const input = h('input', { type: 'text', maxlength: 160, placeholder: '记下拍板的决定，如：首版只做 iOS' });
+  const add = async () => {
+    const text = input.value.trim();
+    if (!text) return input.focus();
+    try {
+      await api(`/api/pm/reviews/${r.id}/decisions`, { method: 'POST', body: { text } });
+      pm.styleOpen = r.id;
+      await openReview(r.id);
+    } catch (e) {
+      toast(e.message);
+    }
+  };
+  input.onkeydown = (e) => {
+    if (e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault();
+      add();
+    }
+  };
+  const list = ds.length
+    ? h(
+        'ul',
+        { class: 'pm-decisions' },
+        ds.map((d) =>
+          h(
+            'li',
+            {},
+            h('span', { text: d.content }),
+            h('button', {
+              type: 'button',
+              class: 'link',
+              text: '删除',
+              onclick: async () => {
+                if (!confirm(`删除这条决定？对应的记忆也会删除。\n${d.content}`)) return;
+                try {
+                  await api(`/api/pm/decisions/${d.memory_id}`, { method: 'DELETE' });
+                  pm.styleOpen = r.id;
+                  await openReview(r.id);
+                } catch (e) {
+                  toast(e.message);
+                }
+              },
+            }),
+          ),
+        ),
+      )
+    : h('p', { class: 'muted', text: '还没有记下决定。记下的决定会存进记忆，之后的评审会对照，不再重复讨论或前后矛盾。' });
+  const box = h(
+    'details',
+    { class: 'pm-style' },
+    h('summary', { text: `范例与决定${r.exemplar ? ` · ${r.exemplar === 'prd' ? 'PRD 范例' : '评审范例'}` : ''}${ds.length ? ` · ${ds.length} 条决定` : ''}` }),
+    h('div', { class: 'pm-style-row' }, h('span', { class: 'muted', text: '写作范例' }), sel),
+    h('div', { class: 'pm-style-sub', text: '拍板的决定' }),
+    list,
+    h('div', { class: 'pm-style-row' }, input, h('button', { type: 'button', text: '记下', onclick: add })),
+  );
+  if (pm.styleOpen === r.id) box.open = true;
+  box.ontoggle = () => {
+    pm.styleOpen = box.open ? r.id : null;
+  };
+  return box;
 }
 
 function pmSkeleton() {
@@ -1828,7 +1938,7 @@ function renderReview(r) {
   const d = pmSkeleton();
   pmShowMode(r);
   markPmHistory();
-  const sigHead = JSON.stringify([r.id, r.status, r.input, r.skills, r.mode_label, (r.attachments || []).map((a) => a.id)]);
+  const sigHead = JSON.stringify([r.id, r.status, r.stage, r.input, r.skills, r.mode_label, (r.attachments || []).map((a) => a.id), r.exemplar ?? null, (r.decisions || []).map((d) => [d.memory_id, d.content])]);
   if (pm.sig.head !== sigHead) {
     pm.sig.head = sigHead;
     d.head.replaceChildren(...renderHead(r).filter(Boolean));
@@ -1844,7 +1954,7 @@ function renderReview(r) {
     d.status.hidden = false;
     d.status.replaceChildren(
       r.status === 'running'
-        ? h('div', { class: 'brief' }, h('p', { class: 'muted', text: '正在评审…一般需要 1-3 分钟，可以先去看看别的，回来在左侧「历史评审」里查看。' }))
+        ? h('div', { class: 'brief' }, h('p', { class: 'muted', text: `正在评审${r.stage_label ? `（${r.stage_label}）` : ''}…${r.stage ? '深度评审一般需要 3-6 分钟' : '一般需要 1-3 分钟'}，可以先去看看别的，回来在左侧「历史评审」里查看。` }))
         : h('div', { class: 'brief' }, h('p', { class: 'err', text: `评审失败：${r.error || '没有可用的文档'}` })),
     );
     return;
@@ -1873,7 +1983,7 @@ function renderReview(r) {
     d.panes.doc.replaceChildren(
       ...(diff
         ? [contextNote(r.context), pmDiff.view(r, diff, { onChange, onExit })]
-        : [contextNote(r.context), renderVersions(r), renderSaved(r), renderVerNote(cur), renderDoc(r)]
+        : [contextNote(r.context), renderVersions(r), renderSaved(r), renderVerNote(cur), renderCritique(r, cur), renderDoc(r)]
       ).filter(Boolean),
     );
   }
@@ -1904,6 +2014,31 @@ function renderReview(r) {
   if (panel.parentNode !== d.panes.proto) d.panes.proto.append(panel);
 }
 
+const ISSUE_LABEL = { evidence: '证据', number: '数字', logic: '逻辑', missing: '遗漏', action: '可执行性' };
+
+/** 深度评审的红队意见：挂在 v1（草稿）和修改出的版本上，可折叠 */
+function renderCritique(r, v) {
+  const c = r.critique;
+  if (!c || !v || (v.n !== 1 && v.n !== c.revised)) return null;
+  const title = c.issues.length ? `红队意见 ${c.issues.length} 条${c.model ? ` · ${c.model}` : ''}` : `红队没有提出需要修改的问题${c.model ? ` · ${c.model}` : ''}`;
+  return h(
+    'details',
+    { class: 'pm-critique' },
+    h('summary', { text: title }),
+    c.verdict ? h('p', { class: 'muted', text: c.verdict }) : null,
+    c.error ? h('p', { class: 'err', text: c.error }) : null,
+    c.issues.length
+      ? h(
+          'ol',
+          {},
+          c.issues.map((x) =>
+            h('li', {}, h('b', { text: `[${ISSUE_LABEL[x.type] || x.type}] ` }), x.quote ? h('q', { text: x.quote }) : null, h('span', { text: ` ${x.problem}` }), h('div', { class: 'muted', text: `修改：${x.fix}` })),
+          ),
+        )
+      : null,
+  );
+}
+
 function renderVerNote(v) {
   if (!v?.note) return null;
   return h('p', { class: `ver-note${v.note === TRUNC_NOTE ? ' warn' : ''}`, text: `本版说明：${v.note}` });
@@ -1915,12 +2050,13 @@ function contextNote(c, inline = false) {
   const rs = c?.reviews ?? [];
   const ks = c?.kb ?? [];
   const ss = c?.skills ?? [];
-  if (!ms.length && !rs.length && !ks.length && !ss.length) return null;
+  const es = c?.exemplars ?? [];
+  if (!ms.length && !rs.length && !ks.length && !ss.length && !es.length) return null;
   const kbLabel = (k) => (k.wiki ? `Wiki：${k.title}` : `知识库：${k.title}${k.heading ? ` › ${k.heading}` : ''}`);
   return h(
     'details',
     { class: `pm-ctx${inline ? ' inline' : ''}` },
-    h('summary', { text: `参考了 ${ms.length} 条记忆、${rs.length} 次历史讨论${ks.length ? `、${ks.length} 段知识库` : ''}${ss.length ? `、${ss.length} 个技能` : ''}` }),
+    h('summary', { text: `参考了 ${ms.length} 条记忆、${rs.length} 次历史讨论${ks.length ? `、${ks.length} 段知识库` : ''}${ss.length ? `、${ss.length} 个技能` : ''}${es.length ? `、${es.length} 篇写作范例` : ''}` }),
     ms.length ? h('ul', {}, ms.map((m) => h('li', { text: `${MEM_LABEL[m.kind] ? `[${MEM_LABEL[m.kind]}] ` : ''}${m.content}` }))) : null,
     rs.length
       ? h(
@@ -1959,6 +2095,15 @@ function contextNote(c, inline = false) {
         )
       : null,
     ss.length ? h('ul', {}, ss.map((s) => h('li', { text: `技能：${s.name}` }))) : null,
+    es.length
+      ? h(
+          'ul',
+          {},
+          es.map((e) =>
+            h('li', {}, e.exists ? h('button', { type: 'button', class: 'link', text: `范例：${e.title}`, onclick: () => kb.open(e.doc) }) : h('span', { text: `范例：${e.title}（已删除）` })),
+          ),
+        )
+      : null,
   );
 }
 
@@ -2387,12 +2532,14 @@ async function submitPm(e) {
   btn.disabled = true;
   try {
     const ids = attIds(pm.att.form);
-    const body = { input: $('pm-input').value, presets: pm.sel.presets, skills: pm.sel.skills, useRadar: $('pm-radar').checked };
+    const urls = $('pm-urls').value.split(/\s+/).map((x) => x.trim()).filter(Boolean);
+    const body = { input: $('pm-input').value, presets: pm.sel.presets, skills: pm.sel.skills, useRadar: $('pm-radar').checked, deep: $('pm-deep').checked, ...(urls.length ? { urls } : {}) };
     const { id } = await api('/api/pm/reviews', { method: 'POST', body: ids.length ? { ...body, attachmentIds: ids } : body });
     // 原地清空，保持数组引用不变（refreshAtt 按引用区分表单与追问区）
     pm.att.form.length = 0;
     refreshAtt(pm.att.form);
     $('pm-input').value = '';
+    $('pm-urls').value = '';
     updatePmCount();
     await openReview(id);
     loadPmHistory();
@@ -2729,9 +2876,10 @@ function show(view, opts = {}) {
   }
   $('intel-tabs').hidden = top !== 'intel';
   for (const b of document.querySelectorAll('.tabs button')) b.classList.toggle('on', b.dataset.view === top);
-  for (const v of ['feed', 'pm', 'compliance', 'growth', 'kb', 'memory', 'sources']) $(`view-${v}`).hidden = v !== view;
+  for (const v of ['feed', 'data', 'pm', 'ws', 'compliance', 'growth', 'kb', 'memory', 'sources']) $(`view-${v}`).hidden = v !== view;
   $('q').hidden = view !== 'feed';
   if (view === 'kb' && !opts.skipLoad) kb.load();
+  if (view === 'data') dt.load();
   if (view === 'sources') {
     loadProfiles();
     loadSources();
@@ -2742,6 +2890,7 @@ function show(view, opts = {}) {
     if (mem.tab === 'settings') loadSettings();
   } else sk.hide();
   if (view === 'compliance' && !opts.skipLoad) cp.load();
+  if (view === 'ws' && !opts.skipLoad) ws.load();
   if (view === 'growth' && !opts.skipLoad) gr.load();
   if (view === 'pm') {
     initPm();
@@ -2840,6 +2989,7 @@ const proto = initProto({ h, api, toast });
 const pmDiff = initPmDiff({ h, api, verName: (v) => `v${v.n} · ${SOURCE_LABEL[v.source] ?? v.source}` });
 const gr = initGrowth({ h, api, toast, diffNodes });
 const sk = initSkills({ h, api, toast, diffNodes, onProfileChange: () => loadMemory() });
+const dt = initData({ h, api, toast, extLink, ago });
 const cp = initCompliance({
   h,
   api,
@@ -2851,6 +3001,25 @@ const cp = initCompliance({
     show('feed');
     $('grp').value = grp;
     loadItems();
+  },
+});
+
+const ws = initWorkspace({
+  h,
+  api,
+  toast,
+  safeHref,
+  openReview: (id) => {
+    show('pm');
+    openReview(id);
+  },
+  openCompliance: (pid) => {
+    show('compliance', { skipLoad: true });
+    cp.openProduct(pid);
+  },
+  openCampaign: (id) => {
+    show('growth', { skipLoad: true });
+    gr.open(id);
   },
 });
 

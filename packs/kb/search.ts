@@ -214,10 +214,10 @@ export function recallKb(
   query: string,
   o: { limit: number; perDoc: number; budget: number } = { limit: KB_LIMITS.recallLimit, perDoc: KB_LIMITS.recallPerDoc, budget: KB_LIMITS.recallBudget },
   extra: string[] = [],
-): { text: string; refs: KbRef[] } {
+): { text: string; refs: KbRef[]; texts: string[] } {
   const terms = recallTerms(query);
   const ex = normExtra(extra);
-  if (!terms.length && !ex.length) return { text: '', refs: [] };
+  if (!terms.length && !ex.length) return { text: '', refs: [], texts: [] };
   const minHits = Math.min(2, terms.length);
   refreshStale(db);
   const fts = terms.length || ex.some((t) => len(t) >= 3) ? ftsHits(db, ftsExpr(terms, ex)) : [];
@@ -247,9 +247,10 @@ export function recallKb(
     perDoc.set(id, (perDoc.get(id) ?? 0) + 1);
     used += len(body);
   }
-  if (!picked.length) return { text: '', refs: [] };
+  if (!picked.length) return { text: '', refs: [], texts: [] };
   return {
     text: renderKb(picked),
     refs: picked.map((p) => ({ doc: Number(p.doc_id), ord: Number(p.ord), title: p.title, heading: p.heading })),
+    texts: picked.map((p) => p.body),
   };
 }

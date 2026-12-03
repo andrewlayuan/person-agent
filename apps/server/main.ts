@@ -3,6 +3,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { LoginLimiter, createSession, deleteSession, getSession, safeEqualStr, verifyPassword } from '../../packages/core/auth.ts';
 import { loadConfig } from '../../packages/core/config.ts';
+import { Models } from '../../packages/core/models.ts';
 import { openDb } from '../../packages/core/db.ts';
 import { allowHost } from '../../packages/core/net.ts';
 import { KbFiles } from '../../packs/kb/uploads.ts';
@@ -30,6 +31,9 @@ import { digestSkillsResolver, loadProfileSkills } from '../../packs/radar/profi
 import type { Lens, Topic } from '../../packs/radar/text.ts';
 import { enrichItem } from '../../packs/radar/enrich.ts';
 import { MAX_ADD, MAX_REVIEW_SKILLS, MAX_SELECTED, PmAdvisor, PmError } from '../../packs/pm/advisor.ts';
+import { dataCatalog, dataEvidence, webReader } from '../../packs/pm/gather.ts';
+import { StyleError, addDecision, decisionsOf, exemplarBlock, listExemplars, markReviewExemplar, reviewExemplar } from '../../packs/pm/style.ts';
+import { MemoryError, deleteMemory } from '../../packs/memory/store.ts';
 import type { AdvisorEvent } from '../../packs/pm/advisor.ts';
 import { AttachmentError, AttachmentStore, LIMITS } from '../../packs/pm/attachments.ts';
 import { exportMarkdown, renderPrintHtml } from '../../packs/pm/render.ts';
@@ -49,9 +53,16 @@ import { handleWikiApi } from './wiki-api.ts';
 import { handleProtoApi } from './proto-api.ts';
 import { handleComplianceApi } from './compliance-api.ts';
 import { handleGrowthApi } from './growth-api.ts';
+import { handleDataApi } from './data-api.ts';
+import { handleWorkspaceApi, scanIfStale } from './workspace-api.ts';
+import { workspaceOfReview } from '../../packs/workspace/store.ts';
+import { DataMonitor } from '../../packs/data/service.ts';
+import { DataInsights } from '../../packs/data/insights.ts';
 
 const cfg = loadConfig({ requireAuth: true });
 const db = openDb(cfg.dbPath);
+// 多厂商模型：批量任务走 flash，产品评审首版与红队批评走推理模型（OPC_MODEL_*，未配置时回退 flash）
+const models = new Models(cfg.models);
 // 自动分析与「我的关注」小结的背景：读者所在地（城市、时区）+ 画像与记忆；各主题小结带所在地，
 // 以及分析方法：当前身份内置的开源 skill（profiles.json 的 digestSkills）+ 读者自己配置的方法
 const radar = new Radar(db, cfg, undefined, {
@@ -59,6 +70,7 @@ const radar = new Radar(db, cfg, undefined, {
   digestContext: () => withUserInfo(getUserPrefs(db), userContext(db, 'digest').text),
   placeContext: () => userInfoBlock(getUserPrefs(db)),
   digestSkills: (topicId) => digestSkillsFor(topicId),
+  llm: models.flash,
 });
 const skillKeeper = new SkillKeeper(db, radar.llm, { enabled: cfg.skillsEnabled, dailyCalls: cfg.skillDailyCalls });
 const keeper = new MemoryKeeper(db, radar.llm, { after: () => skillKeeper.notify() });
@@ -74,6 +86,9 @@ const wikiAssets = new WikiAssets(db, path.join(cfg.dataDir, 'wiki-assets'));
 const wikiTmp = path.join(cfg.dataDir, 'wiki-export');
 const kbTmp = path.join(cfg.dataDir, 'kb-export');
 const wikiQueue = new WikiQueue(db, radar.llm, { dailyCalls: cfg.wikiDailyCalls });
+// 七要素数据：定时从官方网站取月度/年度指标（数值不经模型）；每轮之后为数据有变化的要素生成各维度的分析总结（每个要素 1 次模型调用，有维度没通过数字核对时再重写 1 次）
+const dataInsights = new DataInsights(db, radar.llm);
+const dataMonitor = new DataMonitor(db, { after: (year) => dataInsights.refresh(year) });
 const pm = new PmAdvisor(
   db,
   radar.llm,
@@ -86,6 +101,12 @@ const pm = new PmAdvisor(
     kb: async (q) => recallWiki(db, q, (await kbExpander.expand(q)).terms),
     skills: cfg.skillsEnabled ? (q) => skillsFor(db, q) : undefined,
     skillsUsed: (ids, output) => touchSkillsUsed(db, ids, output),
+    llmFor: (task) => models.for(task),
+    // 证据层：七要素官方数据与用户指定的竞品网页（Agent-Reach 可用时由它读取，否则直接抓取；都先查 robots.txt）
+    data: { catalog: () => dataCatalog(db), evidence: (ids) => dataEvidence(db, ids) },
+    web: webReader(radar.reach),
+    // 写作风格：用户标为范例的 PRD / 评审作为结构与文风参考
+    exemplars: (kind, exclude) => exemplarBlock(db, kind, exclude),
   },
   files,
 );
@@ -131,7 +152,7 @@ function pmCall<T>(fn: () => T): T {
   try {
     return fn();
   } catch (e) {
-    if (e instanceof PmError || e instanceof AttachmentError) throw new HttpError(e.status, e.message);
+    if (e instanceof PmError || e instanceof AttachmentError || e instanceof StyleError || e instanceof MemoryError) throw new HttpError(e.status, e.message);
     throw e;
   }
 }
@@ -285,7 +306,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
         skills: (profileSkills.get(id) ?? []).map(({ lib, skill, label, description, loaded }) => ({ lib, skill, label, description, loaded })),
       }))(activeProfile(db)),
       groups: GROUPS,
-      llm: { enabled: radar.llm.enabled, model: cfg.llm.model },
+      llm: { enabled: radar.llm.enabled, model: radar.llm.opts.model, routes: models.status() },
       reach: { enabled: radar.reach.enabled },
       intervalMin: cfg.fetchIntervalMin,
       user: getUserPrefs(db),
@@ -383,7 +404,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
   }
   if (p === '/api/items/translate-titles' && method === 'POST') {
     const body = await readJson(req, 4096);
-    if (!radar.llm.enabled) throw new HttpError(400, '未配置 DEEPSEEK_API_KEY，无法翻译');
+    if (!radar.llm.enabled) throw new HttpError(400, `未配置 ${radar.llm.opts.keyEnv ?? 'DEEPSEEK_API_KEY'}，无法翻译`);
     const ids = Array.isArray(body.ids) ? body.ids.filter((x): x is number => Number.isSafeInteger(x) && x > 0).slice(0, 20) : [];
     const rows = untranslatedTitles(db, ids.length, ids);
     if (!rows.length) return sendJson(res, 200, { titles: [] });
@@ -513,6 +534,8 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
   if (await handleProtoApi({ db, runner: protoRunner }, req, res, method, url)) return;
   if (await handleComplianceApi({ db, llm: radar.llm, record }, req, res, method, url)) return;
   if (await handleGrowthApi({ db, llm: radar.llm, methods: marketingMethods }, req, res, method, url)) return;
+  if (await handleDataApi({ db, monitor: dataMonitor, llmEnabled: radar.llm.enabled }, req, res, method, url)) return;
+  if (await handleWorkspaceApi({ db, pm, wrap: pmCall }, req, res, method, url)) return;
 
   // ---------- 产品顾问（pm-skills） ----------
   if (p === '/api/pm/meta' && method === 'GET') {
@@ -566,6 +589,8 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
         skills: body.skills,
         useRadar: body.useRadar !== false,
         attachmentIds: body.attachmentIds,
+        urls: body.urls,
+        deep: body.deep !== false,
       });
     } catch (e) {
       if (e instanceof AttachmentError) throw new HttpError(e.status, e.message);
@@ -577,12 +602,45 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
   if (m && method === 'GET') {
     const r = pm.get(idFrom(m));
     if (!r) throw new HttpError(404, '评审不存在');
-    const review = { ...r, context: resolveRefs(db, r.context_refs), messages: r.messages.map((x) => ({ ...x, context: resolveRefs(db, x.context_refs) })) };
+    const review = {
+      ...r,
+      context: resolveRefs(db, r.context_refs),
+      messages: r.messages.map((x) => ({ ...x, context: resolveRefs(db, x.context_refs) })),
+      exemplar: reviewExemplar(db, r.id)?.kind ?? null,
+      decisions: decisionsOf(db, r.id),
+      workspace: workspaceOfReview(db, r.id),
+    };
     return sendJson(res, 200, { review });
   }
   if (m && method === 'DELETE') {
     const id = idFrom(m);
     if (!pmCall(() => pm.delete(id))) throw new HttpError(404, '评审不存在或仍在进行中');
+    return sendJson(res, 200, { ok: true });
+  }
+  if (p === '/api/pm/exemplars' && method === 'GET') return sendJson(res, 200, { exemplars: listExemplars(db) });
+  m = p.match(/^\/api\/pm\/reviews\/(\d+)\/exemplar$/);
+  if (m && method === 'POST') {
+    const id = idFrom(m);
+    const body = await readJson(req, 1024);
+    const r = pm.get(id);
+    if (!r) throw new HttpError(404, '评审不存在');
+    if (r.status !== 'done') throw new HttpError(400, '评审完成后才能标为范例');
+    const docId = pmCall(() => markReviewExemplar(db, id, body.kind ?? null));
+    return sendJson(res, 200, { ok: true, docId: docId || null, exemplar: reviewExemplar(db, id)?.kind ?? null });
+  }
+  m = p.match(/^\/api\/pm\/reviews\/(\d+)\/decisions$/);
+  if (m && method === 'GET') return sendJson(res, 200, { decisions: decisionsOf(db, idFrom(m)) });
+  if (m && method === 'POST') {
+    const id = idFrom(m);
+    const body = await readJson(req, 4096);
+    const memoryId = pmCall(() => addDecision(db, id, body.text));
+    return sendJson(res, 201, { memoryId, decisions: decisionsOf(db, id) });
+  }
+  m = p.match(/^\/api\/pm\/decisions\/(\d+)$/);
+  if (m && method === 'DELETE') {
+    const mid = idFrom(m);
+    if (!db.prepare('SELECT 1 FROM pm_decisions WHERE memory_id = ?').get(mid)) throw new HttpError(404, '决定不存在');
+    pmCall(() => deleteMemory(db, mid));
     return sendJson(res, 200, { ok: true });
   }
   m = p.match(/^\/api\/pm\/reviews\/(\d+)\/messages$/);
@@ -781,9 +839,16 @@ server.listen(cfg.port, cfg.host, () => {
   console.log(`[opc] 运营文案方法：${nMethods ? `已加载 marketingskills ${nMethods} 段（${marketingDir}）` : `未找到 marketingskills（${marketingDir}），运行 scripts/setup-marketingskills.sh`}`);
   const ps = [...profileSkills.values()].flat();
   console.log(`[opc] 身份分析方法：主题小结可调用 ${ps.filter((x) => x.loaded).length}/${ps.length} 个 skill${ps.some((x) => !x.loaded) ? `，未找到：${ps.filter((x) => !x.loaded).map((x) => `${x.lib}/${x.skill}`).join('、')}` : ''}`);
-  console.log(`[opc] 模型：${radar.llm.enabled ? `DeepSeek ${cfg.llm.model}` : '未配置 DEEPSEEK_API_KEY，分析/翻译不可用'}；每 ${cfg.fetchIntervalMin} 分钟采集一次`);
+  console.log(`[opc] 模型：${radar.llm.enabled ? `flash ${cfg.models.flash.provider}:${radar.llm.opts.model}` : `未配置 ${radar.llm.opts.keyEnv ?? 'DEEPSEEK_API_KEY'}，分析/翻译不可用`}；每 ${cfg.fetchIntervalMin} 分钟采集一次`);
+  for (const r of models.status().filter((s) => s.task !== 'default')) {
+    console.log(`[opc] 模型路由 ${r.task}：${r.label} ${r.model}${r.reasoning ? `（思考 ${cfg.models.effort}）` : ''}${r.note ? `；${r.note}` : ''}`);
+  }
   radar.startSchedule();
   keeper.start();
+  dataMonitor.start();
+  // 工作区提醒：新规与竞品动态每 15 分钟扫一次（读接口另有 1 分钟静默期内的顺带扫描）
+  const wsTimer = setInterval(() => scanIfStale(db), 15 * 60_000);
+  wsTimer.unref();
   // 上次运行中断时遗留的导出临时文件
   for (const d of [wikiTmp, kbTmp]) {
     try {
@@ -835,6 +900,7 @@ function shutdown(): void {
   keeper.stop();
   skillKeeper.stop();
   wikiQueue.stop();
+  dataMonitor.stop();
   server.close(() => {
     db.close();
     process.exit(0);

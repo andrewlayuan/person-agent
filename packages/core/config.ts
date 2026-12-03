@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { modelsConfig, type ModelsConfig } from './models.ts';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -43,6 +44,8 @@ export interface AppConfig {
   skillDailyCalls: number;
   kbExpand: boolean;
   kbExpandDailyCalls: number;
+  /** 多厂商模型与按任务路由（见 models.ts） */
+  models: ModelsConfig;
 }
 
 export type LlmThinking = 'on' | 'off' | null;
@@ -64,6 +67,14 @@ export function loadConfig(opts: { requireAuth?: boolean } = {}): AppConfig {
   const baseUrl = (process.env.OPC_LLM_BASE_URL?.trim() || 'https://api.deepseek.com').replace(/\/+$/, '');
   if (!/^https:\/\//.test(baseUrl)) throw new Error('OPC_LLM_BASE_URL 必须是 https 地址');
   const dataDir = path.resolve(process.env.OPC_DATA_DIR?.trim() || path.join(ROOT, 'data'));
+  const llm: AppConfig['llm'] = {
+    apiKey: process.env.DEEPSEEK_API_KEY?.trim() || '',
+    baseUrl,
+    model: process.env.OPC_LLM_MODEL?.trim() || DEFAULT_MODEL,
+    thinking: thinkingOf(process.env.OPC_LLM_THINKING, baseUrl),
+    concurrency: int('OPC_LLM_CONCURRENCY', 4, 1, 16),
+    analyzeLimitPerRun: int('OPC_ANALYZE_LIMIT', 80, 0, 2000),
+  };
   const cfg: AppConfig = {
     env: process.env.NODE_ENV?.trim() || 'production',
     host: process.env.OPC_HOST?.trim() || '127.0.0.1',
@@ -74,14 +85,7 @@ export function loadConfig(opts: { requireAuth?: boolean } = {}): AppConfig {
     dbPath: path.join(dataDir, 'opc.db'),
     adminUser: process.env.OPC_ADMIN_USER?.trim() || '',
     adminHash: process.env.OPC_ADMIN_HASH?.trim() || '',
-    llm: {
-      apiKey: process.env.DEEPSEEK_API_KEY?.trim() || '',
-      baseUrl,
-      model: process.env.OPC_LLM_MODEL?.trim() || DEFAULT_MODEL,
-      thinking: thinkingOf(process.env.OPC_LLM_THINKING, baseUrl),
-      concurrency: int('OPC_LLM_CONCURRENCY', 4, 1, 16),
-      analyzeLimitPerRun: int('OPC_ANALYZE_LIMIT', 80, 0, 2000),
-    },
+    llm,
     fetchIntervalMin: int('OPC_FETCH_INTERVAL_MIN', 60, 5, 24 * 60),
     maxAgeDays: int('OPC_MAX_AGE_DAYS', 14, 1, 365),
     fulltextLimit: int('OPC_FULLTEXT_LIMIT', 25, 0, 500),
@@ -90,6 +94,7 @@ export function loadConfig(opts: { requireAuth?: boolean } = {}): AppConfig {
     skillDailyCalls: int('OPC_SKILL_DAILY_CALLS', 12, 0, 1000),
     kbExpand: process.env.OPC_KB_EXPAND?.trim().toLowerCase() !== 'off',
     kbExpandDailyCalls: int('OPC_KB_EXPAND_DAILY_CALLS', 100, 0, 10000),
+    models: modelsConfig(process.env, llm),
   };
   if (opts.requireAuth) {
     if (!cfg.adminUser || !cfg.adminHash) {

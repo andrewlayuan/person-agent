@@ -15,6 +15,7 @@
         <button data-view="intel" class="on" draggable="true" title="拖动排序，或用 Alt+方向键调整">情报</button>
         <button data-view="kb" draggable="true" title="拖动排序，或用 Alt+方向键调整">知识库</button>
         <button data-view="pm" draggable="true" title="拖动排序，或用 Alt+方向键调整">产品顾问</button>
+        <button data-view="ws" draggable="true" title="拖动排序，或用 Alt+方向键调整">产品</button>
         <button data-view="growth" draggable="true" title="拖动排序，或用 Alt+方向键调整">运营</button>
         <button data-view="compliance" draggable="true" title="拖动排序，或用 Alt+方向键调整">合规</button>
         <button data-view="memory" draggable="true" title="拖动排序，或用 Alt+方向键调整">我的</button>
@@ -100,8 +101,13 @@
               <summary>自选框架 <span class="muted" id="pm-custom-count"></span></summary>
               <div id="pm-skills"></div>
             </details>
+            <details class="pm-custom" id="pm-urls-box">
+              <summary>竞品网页 <span class="muted">（可选，最多 5 个；读取官网、应用商店页作为证据，遵守 robots.txt）</span></summary>
+              <textarea id="pm-urls" rows="3" maxlength="2000" placeholder="每行一个网址，例如 https://example.com/pricing"></textarea>
+            </details>
             <div class="filters">
               <label class="check"><input type="checkbox" id="pm-radar" checked> 结合雷达情报</label>
+              <label class="check" title="先列提纲再起草，由红队挑出证据、数字、逻辑上的问题后修改；多 3 次模型调用，约多花 1–3 分钟"><input type="checkbox" id="pm-deep" checked> 红队复核</label>
               <span class="spacer"></span>
               <span class="muted" id="pm-count">0/8000</span>
               <button type="submit" id="pm-submit">获取反馈</button>
@@ -142,6 +148,15 @@
       <div id="kb-pane-wiki" class="wiki-pane" hidden></div>
       <div id="kb-pane-ask" class="wiki-pane" hidden></div>
       <div id="kb-pane-lint" class="wiki-pane" hidden></div>
+    </section>
+
+    <section id="view-ws" hidden>
+      <div class="cp-layout">
+        <aside class="cp-side" id="ws-side" aria-label="产品工作区"></aside>
+        <div class="cp-body">
+          <div class="cp-main ws-main" id="ws-main"></div>
+        </div>
+      </div>
     </section>
 
     <section id="view-compliance" hidden>
@@ -186,6 +201,10 @@
       </div>
       <div class="sk-pane" id="mem-skills" hidden></div>
       <div class="mem-settings" id="mem-settings" hidden></div>
+    </section>
+
+    <section id="view-data" hidden>
+      <div id="data"></div>
     </section>
 
     <section id="view-sources" hidden>

@@ -41,7 +41,8 @@ interface Hit {
 }
 
 /** extra 为查询扩写词：每命中一个 +2 分，命中 1 个即算相关；Wiki 没有命中时一并交给 recallKb */
-export function recallWiki(db: DB, query: string, extra: string[] = []): { text: string; refs: KbRef[] } {
+/** texts 与 refs 一一对应：每条召回的正文（未转义），供评审把它们作为独立证据编号 */
+export function recallWiki(db: DB, query: string, extra: string[] = []): { text: string; refs: KbRef[]; texts: string[] } {
   const terms = recallTerms(query);
   const ex = normExtra(extra);
   const fallback = () => (ex.length ? recallKb(db, query, undefined, ex) : recallKb(db, query));
@@ -85,6 +86,7 @@ export function recallWiki(db: DB, query: string, extra: string[] = []): { text:
 
   const blocks: string[] = [];
   const refs: KbRef[] = [];
+  const texts: string[] = [];
   let used = 0;
   for (const p of pages) {
     const paras = paragraphs(p.body);
@@ -107,6 +109,7 @@ export function recallWiki(db: DB, query: string, extra: string[] = []): { text:
     blocks.push(block);
     used += cps(block).length;
     refs.push({ doc: 0, ord: 0, title: p.title, heading: '', wiki: p.slug });
+    texts.push(`${p.summary}\n${clip(best.trim(), PARA)}`);
   }
 
   try {
@@ -139,5 +142,6 @@ export function recallWiki(db: DB, query: string, extra: string[] = []): { text:
   return {
     text: picked.length ? `${text}\n\n${renderKb(picked)}` : text,
     refs: [...refs, ...picked.map((p) => ({ doc: p.doc, ord: p.ord, title: p.title, heading: p.heading }))],
+    texts: [...texts, ...picked.map((p) => p.body)],
   };
 }

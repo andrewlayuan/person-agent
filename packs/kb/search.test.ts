@@ -42,15 +42,15 @@ test('recallKb：累计 2500 字预算；首段超长时截断后返回 1 段', 
 
 test('recallKb：跳过 orphan / error / processing；空库或短查询返回空', () => {
   const { db, done } = tmpKbDb();
-  assert.deepEqual(recallKb(db, '合同审查定价'), { text: '', refs: [] });
+  assert.deepEqual(recallKb(db, '合同审查定价'), { text: '', refs: [], texts: [] });
   const rid = seedReview(db, '律所', '合同审查定价按席位');
   createDoc(db, { kind: 'review', reviewId: rid });
   const n = note(db, '笔记', '合同审查定价按用量');
   db.prepare("UPDATE kb_docs SET status = 'error' WHERE id = ?").run(n);
   db.prepare('DELETE FROM pm_reviews WHERE id = ?').run(rid);
-  assert.deepEqual(recallKb(db, '合同审查定价'), { text: '', refs: [] });
+  assert.deepEqual(recallKb(db, '合同审查定价'), { text: '', refs: [], texts: [] });
   note(db, 'AI 笔记', 'AI 定价');
-  assert.deepEqual(recallKb(db, 'AI'), { text: '', refs: [] });
+  assert.deepEqual(recallKb(db, 'AI'), { text: '', refs: [], texts: [] });
   done();
 });
 

@@ -290,6 +290,11 @@ export function initGrowth({ h, api, toast, diffNodes }) {
 
   async function open(id) {
     const seq = ++st.seq;
+    // 从别的页面直接打开某个投放（产品工作区）时，先把平台与投放列表取回来
+    if (!st.meta || !st.list.length) {
+      st.meta = await api('/api/growth/meta');
+      await reloadList();
+    }
     if (st.camp?.id !== id) {
       st.edit = null;
       st.hist = null;
@@ -910,5 +915,5 @@ export function initGrowth({ h, api, toast, diffNodes }) {
     );
   }
 
-  return { load };
+  return { load, open };
 }

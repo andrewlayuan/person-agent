@@ -156,3 +156,16 @@ test('POST /api/kb/docs/batch-delete：一次删除多条，不存在的跳过�
   }
   await s.close();
 });
+
+test('POST /api/kb/docs/:id/exemplar：标为范例、改类型、取消；详情带 exemplar；类型非法 400、资料不存在 404', async () => {
+  const s = await kbServer();
+  const id = createDoc(s.db, { kind: 'note', title: '支付 PRD', body: '# 背景\n现状' });
+  assert.equal((await s.call('GET', `/api/kb/docs/${id}`)).data.exemplar, null);
+  assert.deepEqual(await s.call('POST', `/api/kb/docs/${id}/exemplar`, { kind: 'prd' }), { status: 200, data: { ok: true, exemplar: 'prd' } });
+  assert.equal((await s.call('GET', `/api/kb/docs/${id}`)).data.exemplar, 'prd');
+  assert.equal((await s.call('POST', `/api/kb/docs/${id}/exemplar`, { kind: 'review' })).data.exemplar, 'review');
+  assert.deepEqual(await s.call('POST', `/api/kb/docs/${id}/exemplar`, {}), { status: 200, data: { ok: true, exemplar: null } });
+  assert.deepEqual(await s.call('POST', `/api/kb/docs/${id}/exemplar`, { kind: 'x' }), { status: 400, data: { error: '范例类型只能是 prd 或 review' } });
+  assert.deepEqual(await s.call('POST', '/api/kb/docs/999/exemplar', { kind: 'prd' }), { status: 404, data: { error: '资料不存在' } });
+  await s.close();
+});

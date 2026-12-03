@@ -31,6 +31,8 @@ export interface ContextView {
   kb: (KbRef & { exists: boolean })[];
   /** 召回的技能；没有召回时不出现该键 */
   skills?: { id: number; name: string }[];
+  /** 作为文风参考的写作范例（知识库资料）；没有时不出现该键 */
+  exemplars?: { doc: number; title: string; exists: boolean }[];
 }
 
 const BUDGET: Record<Purpose, number> = { pm: 3000, digest: 1500, analyze: 600 };
@@ -225,7 +227,9 @@ export function resolveRefs(db: DB, raw: unknown): ContextView | null {
   const rIds = o.reviews === undefined ? [] : ids(o.reviews);
   const kbs = o.kb === undefined ? [] : Array.isArray(o.kb) ? o.kb.filter(isKbRef) : null;
   const sIds = o.skills === undefined ? [] : ids(o.skills);
-  if (!mIds || !rIds || !kbs || !sIds || (!mIds.length && !rIds.length && !kbs.length && !sIds.length)) return null;
+  const eIds = o.exemplars === undefined ? [] : ids(o.exemplars);
+  if (!mIds || !rIds || !kbs || !sIds || !eIds || (!mIds.length && !rIds.length && !kbs.length && !sIds.length && !eIds.length)) return null;
+  const tq = db.prepare('SELECT title FROM kb_docs WHERE id = ?');
   const sq = db.prepare('SELECT name FROM skills WHERE id = ?');
   const mq = db.prepare('SELECT kind, content FROM memories WHERE id = ?');
   const rq = db.prepare('SELECT input FROM pm_reviews WHERE id = ?');
@@ -250,6 +254,14 @@ export function resolveRefs(db: DB, raw: unknown): ContextView | null {
           skills: sIds.map((id) => {
             const s = sq.get(id) as { name: string } | undefined;
             return { id, name: s ? String(s.name) : '（已删除）' };
+          }),
+        }
+      : {}),
+    ...(eIds.length
+      ? {
+          exemplars: eIds.map((doc) => {
+            const t = tq.get(doc) as { title: string } | undefined;
+            return { doc, title: t ? String(t.title) : '（已删除）', exists: Boolean(t) };
           }),
         }
       : {}),

@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { openDb } from '../../packages/core/db.ts';
 
 const V5_DROP = `
-  DROP TABLE IF EXISTS topic_digests; DROP TABLE IF EXISTS radar_deleted_urls; DROP TABLE IF EXISTS radar_wiki_feed; DROP TABLE IF EXISTS wiki_node_undo; DROP TABLE IF EXISTS wiki_page_node; DROP TABLE IF EXISTS wiki_nodes; DROP TABLE IF EXISTS kb_expand_calls; DROP TABLE IF EXISTS kb_expand; DROP TABLE IF EXISTS skill_runs; DROP TABLE IF EXISTS skill_revisions; DROP TABLE IF EXISTS skills; DROP TABLE IF EXISTS profile_versions;
+  DROP TABLE IF EXISTS data_insights; DROP TABLE IF EXISTS data_sources; DROP TABLE IF EXISTS data_docs; DROP TABLE IF EXISTS data_points; DROP TABLE IF EXISTS topic_digests; DROP TABLE IF EXISTS radar_deleted_urls; DROP TABLE IF EXISTS radar_wiki_feed; DROP TABLE IF EXISTS wiki_node_undo; DROP TABLE IF EXISTS wiki_page_node; DROP TABLE IF EXISTS wiki_nodes; DROP TABLE IF EXISTS kb_expand_calls; DROP TABLE IF EXISTS kb_expand; DROP TABLE IF EXISTS skill_runs; DROP TABLE IF EXISTS skill_revisions; DROP TABLE IF EXISTS skills; DROP TABLE IF EXISTS profile_versions;
   DROP TABLE IF EXISTS gr_revisions; DROP TABLE IF EXISTS gr_copies; DROP TABLE IF EXISTS gr_campaigns; DROP TABLE IF EXISTS cp_doc_revisions; DROP TABLE IF EXISTS cp_doc_sections; DROP TABLE IF EXISTS cp_docs; DROP TABLE IF EXISTS cp_entity;
   DROP TABLE IF EXISTS cp_items; DROP TABLE IF EXISTS cp_assessments; DROP TABLE IF EXISTS cp_products;
   DROP TABLE IF EXISTS wiki_fts; DROP TABLE IF EXISTS wiki_assets; DROP TABLE IF EXISTS wiki_docs; DROP TABLE IF EXISTS wiki_cites; DROP TABLE IF EXISTS wiki_links; DROP TABLE IF EXISTS wiki_revisions; DROP TABLE IF EXISTS wiki_ops; DROP TABLE IF EXISTS wiki_pages; DROP TABLE IF EXISTS pm_prototypes; DROP TABLE IF EXISTS kb_fts; DROP TABLE IF EXISTS kb_chunks; DROP TABLE IF EXISTS kb_docs; DROP TABLE IF EXISTS kb_folders;
@@ -17,6 +17,7 @@ const V5_DROP = `
   DROP TABLE IF EXISTS events; DROP TABLE IF EXISTS memories; DROP TABLE IF EXISTS profile;
   DROP TABLE IF EXISTS memory_changes; DROP TABLE IF EXISTS history_fts;
   ALTER TABLE items DROP COLUMN relevance; ALTER TABLE items DROP COLUMN relevance_zh;
+  ALTER TABLE pm_reviews DROP COLUMN evidence; ALTER TABLE pm_reviews DROP COLUMN stage; ALTER TABLE pm_reviews DROP COLUMN critique; DROP TABLE IF EXISTS ws_alerts; DROP TABLE IF EXISTS ws_reviews; DROP TABLE IF EXISTS pm_decisions; DROP TABLE IF EXISTS pm_exemplars;
   ALTER TABLE pm_reviews DROP COLUMN context_refs; ALTER TABLE pm_messages DROP COLUMN context_refs; ALTER TABLE pm_messages DROP COLUMN skills;
   PRAGMA user_version = 4;
 `;
@@ -39,7 +40,7 @@ test('迁移 5：新表、profile 单行、history_fts 触发器与回填', () =
   const count = (where: string) => Number(get(`SELECT count(*) AS n FROM ${where}`).n);
   const run = (sql: string) => db.prepare(sql).run();
 
-  assert.equal(get('PRAGMA user_version').user_version, 19);
+  assert.equal(get('PRAGMA user_version').user_version, 22);
   assert.deepEqual({ ...get('SELECT id, content, manual FROM profile') }, { id: 1, content: '', manual: 0 });
   for (const t of ['events', 'memories', 'memory_changes']) assert.equal(count(t), 0);
   assert.equal(count('history_fts WHERE review_id = 1'), 3);
@@ -65,4 +66,22 @@ test('迁移 5：新表、profile 单行、history_fts 触发器与回填', () =
   assert.equal(count('history_fts WHERE review_id = 2'), 3);
   db.close();
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('迁移 21：已是第 20 版（有 data_points 等、没有 data_insights）的库升级时补建 data_insights，原有数据不动', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opc-mig21-'));
+  const file = path.join(dir, 't.db');
+  openDb(file).close();
+  const raw = new DatabaseSync(file);
+  raw.exec("DROP TABLE data_insights; ALTER TABLE pm_reviews DROP COLUMN evidence; ALTER TABLE pm_reviews DROP COLUMN stage; ALTER TABLE pm_reviews DROP COLUMN critique; DROP TABLE IF EXISTS ws_alerts; DROP TABLE IF EXISTS ws_reviews; ALTER TABLE cp_products DROP COLUMN watch; ALTER TABLE cp_products DROP COLUMN watch_at; DROP TABLE IF EXISTS pm_decisions; DROP TABLE IF EXISTS pm_exemplars; PRAGMA user_version = 20; INSERT INTO data_points(indicator, period, source, value, url, fetched_at) VALUES ('cpi_yoy', '2026-10', 'nbs', 0.7, 'https://x', 1);");
+  raw.close();
+  const db = openDb(file);
+  try {
+    assert.equal((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version, 22);
+    assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'data_insights'").get(), '补建 data_insights');
+    assert.equal((db.prepare('SELECT count(*) AS n FROM data_points').get() as { n: number }).n, 1, '已有数据保留');
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

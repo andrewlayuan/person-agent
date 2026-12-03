@@ -16,6 +16,8 @@ Status: implemented
 4. 一页都没命中时，原样返回 `recallKb` 的结果，所以 Wiki 为空时，评审和以前完全一样。
 5. 引用记录 `KbRef` 增加了可选字段 `wiki`（slug）。Wiki 项的 `doc` 和 `ord` 为 0，原文项照旧，旧评审的数据不受影响。
 
+证据层接入以后，两者还会返回与 `refs` 一一对应的逐条正文 `texts`。产品评审把这些正文作为证据单独编号，不再把整段 `text` 放进系统提示词，见[产品评审的证据层](2026-12-02-pm-evidence-layer.md)。
+
 查询扩写接入以后，`recallWiki` 和 `recallKb` 都接受扩写词，规则见[查询扩写](2026-11-24-kb-query-expansion.md)。
 
 **问 Wiki**（[`packs/wiki/ask.ts`](../../../../packs/wiki/ask.ts)，`POST /api/wiki/ask`）：

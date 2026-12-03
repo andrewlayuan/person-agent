@@ -176,7 +176,10 @@ test('产品顾问：智能匹配框架 + 引用雷达情报 + 去掉 URL', asyn
   assert.deepEqual(r.skills, ['lean-canvas', 'pre-mortem']);
   assert.match(system, /BODY-lean-canvas for 用户在 <request> 中提交的内容/);
   assert.doesNotMatch(system, /BODY-value-proposition/);
-  assert.match(user, /<radar>\n\[1\] \(OpenAI News｜/);
+  assert.match(user, /<evidence>\n\[1\] \(雷达情报｜OpenAI News｜/);
+  assert.match(user, /分层规则/);
+  assert.match(r.content ?? '', /## 出处\n- \[1\] 雷达情报｜OpenAI News｜.*Meta AI 眼镜销量翻倍/);
+  assert.equal(r.refs[0].kind, 'radar');
   assert.match(user, /老人的 AI 眼镜/);
   assert.doesNotMatch(r.content ?? '', /https?:/);
   assert.deepEqual(r.refs.map((x) => x.url), ['https://a.com/1']);
@@ -215,9 +218,9 @@ test('多轮：迁移把旧的已完成评审回填为 v1', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opc-pm-mig-'));
   const file = path.join(dir, 't.db');
   let db = openDb(file);
-  db.exec(`DROP TABLE IF EXISTS topic_digests; DROP TABLE IF EXISTS radar_deleted_urls; DROP TABLE IF EXISTS radar_wiki_feed; DROP TABLE IF EXISTS wiki_node_undo; DROP TABLE IF EXISTS wiki_page_node; DROP TABLE IF EXISTS wiki_nodes; DROP TABLE IF EXISTS kb_expand_calls; DROP TABLE IF EXISTS kb_expand; DROP TABLE IF EXISTS skill_runs; DROP TABLE IF EXISTS skill_revisions; DROP TABLE IF EXISTS skills; DROP TABLE IF EXISTS profile_versions; DROP TABLE IF EXISTS gr_revisions; DROP TABLE IF EXISTS gr_copies; DROP TABLE IF EXISTS gr_campaigns; DROP TABLE IF EXISTS cp_doc_revisions; DROP TABLE IF EXISTS cp_doc_sections; DROP TABLE IF EXISTS cp_docs; DROP TABLE IF EXISTS cp_entity; DROP TABLE IF EXISTS cp_items; DROP TABLE IF EXISTS cp_assessments; DROP TABLE IF EXISTS cp_products; DROP TABLE IF EXISTS wiki_fts; DROP TABLE IF EXISTS wiki_assets; DROP TABLE IF EXISTS wiki_docs; DROP TABLE IF EXISTS wiki_cites; DROP TABLE IF EXISTS wiki_links; DROP TABLE IF EXISTS wiki_revisions; DROP TABLE IF EXISTS wiki_ops; DROP TABLE IF EXISTS wiki_pages; DROP TABLE IF EXISTS pm_prototypes; DROP TABLE IF EXISTS kb_fts; DROP TABLE IF EXISTS kb_chunks; DROP TABLE IF EXISTS kb_docs; DROP TABLE IF EXISTS kb_folders; DROP TABLE pm_attachments; DROP TRIGGER pm_reviews_hi; DROP TRIGGER pm_reviews_hd; DROP TRIGGER pm_versions_hi; DROP TRIGGER pm_messages_hi; DROP TRIGGER pm_messages_hu;
+  db.exec(`DROP TABLE IF EXISTS data_insights; DROP TABLE IF EXISTS data_sources; DROP TABLE IF EXISTS data_docs; DROP TABLE IF EXISTS data_points; DROP TABLE IF EXISTS topic_digests; DROP TABLE IF EXISTS radar_deleted_urls; DROP TABLE IF EXISTS radar_wiki_feed; DROP TABLE IF EXISTS wiki_node_undo; DROP TABLE IF EXISTS wiki_page_node; DROP TABLE IF EXISTS wiki_nodes; DROP TABLE IF EXISTS kb_expand_calls; DROP TABLE IF EXISTS kb_expand; DROP TABLE IF EXISTS skill_runs; DROP TABLE IF EXISTS skill_revisions; DROP TABLE IF EXISTS skills; DROP TABLE IF EXISTS profile_versions; DROP TABLE IF EXISTS gr_revisions; DROP TABLE IF EXISTS gr_copies; DROP TABLE IF EXISTS gr_campaigns; DROP TABLE IF EXISTS cp_doc_revisions; DROP TABLE IF EXISTS cp_doc_sections; DROP TABLE IF EXISTS cp_docs; DROP TABLE IF EXISTS cp_entity; DROP TABLE IF EXISTS cp_items; DROP TABLE IF EXISTS cp_assessments; DROP TABLE IF EXISTS cp_products; DROP TABLE IF EXISTS wiki_fts; DROP TABLE IF EXISTS wiki_assets; DROP TABLE IF EXISTS wiki_docs; DROP TABLE IF EXISTS wiki_cites; DROP TABLE IF EXISTS wiki_links; DROP TABLE IF EXISTS wiki_revisions; DROP TABLE IF EXISTS wiki_ops; DROP TABLE IF EXISTS wiki_pages; DROP TABLE IF EXISTS pm_prototypes; DROP TABLE IF EXISTS kb_fts; DROP TABLE IF EXISTS kb_chunks; DROP TABLE IF EXISTS kb_docs; DROP TABLE IF EXISTS kb_folders; DROP TABLE pm_attachments; DROP TRIGGER pm_reviews_hi; DROP TRIGGER pm_reviews_hd; DROP TRIGGER pm_versions_hi; DROP TRIGGER pm_messages_hi; DROP TRIGGER pm_messages_hu;
     DROP TABLE events; DROP TABLE memories; DROP TABLE profile; DROP TABLE memory_changes; DROP TABLE history_fts;
-    ALTER TABLE items DROP COLUMN relevance; ALTER TABLE items DROP COLUMN relevance_zh; ALTER TABLE pm_reviews DROP COLUMN context_refs;`);
+    ALTER TABLE items DROP COLUMN relevance; ALTER TABLE items DROP COLUMN relevance_zh; ALTER TABLE pm_reviews DROP COLUMN evidence; ALTER TABLE pm_reviews DROP COLUMN stage; ALTER TABLE pm_reviews DROP COLUMN critique; DROP TABLE IF EXISTS ws_alerts; DROP TABLE IF EXISTS ws_reviews; DROP TABLE IF EXISTS pm_decisions; DROP TABLE IF EXISTS pm_exemplars; ALTER TABLE pm_reviews DROP COLUMN context_refs;`);
   db.exec('DROP TABLE IF EXISTS pm_messages; DROP TABLE IF EXISTS pm_versions; PRAGMA user_version = 3;');
   const cols = db.prepare('PRAGMA table_info(pm_reviews)').all() as { name: string }[];
   if (cols.some((c) => c.name === 'updated_at')) db.exec('ALTER TABLE pm_reviews DROP COLUMN updated_at');
@@ -556,6 +559,51 @@ test('知识库：hooks.kb 返回空或未配置时提示词不变，context_ref
   const none = await run({ kb: () => ({ text: '', refs: [] }) });
   assert.equal(none.raw, null);
   assert.doesNotMatch(none.system, /关于你服务的用户/);
+});
+
+test('写作范例：hooks.exemplars 按文档类型注入系统提示词，排除当前评审，context_refs 记录 exemplars', async () => {
+  const systems: string[] = [];
+  const calls: [string, number][] = [];
+  const exemplars = (kind: 'prd' | 'review', exclude: number) => (calls.push([kind, exclude]), { text: `EXEMPLAR-${kind}`, ids: [kind === 'prd' ? 7 : 8] });
+  const { advisor, done } = setup({ chat: (m) => (systems.push(m[0].content), fakeTurn(m)) }, { exemplars });
+  const id = await doneReview(advisor);
+  assert.deepEqual(calls, [['review', id]]);
+  assert.ok(systems[0].includes('EXEMPLAR-review'));
+  assert.deepEqual(advisor.get(id)!.context_refs, { memories: [], reviews: [], exemplars: [8] });
+  advisor.ask(id, '把定价改成年费', 'auto');
+  await waitTurn(advisor, id);
+  assert.deepEqual(calls[1], ['review', id]);
+  assert.ok(systems[1].includes('EXEMPLAR-review'));
+  assert.deepEqual(advisor.get(id)!.messages[1].context_refs, { memories: [], reviews: [], exemplars: [8] });
+  // 只选 PRD 时用 PRD 范例，追问也一样
+  const prd = advisor.start({ input: '给团队做一个周报自动生成工具', presets: ['prd'], skills: [], useRadar: false });
+  assert.equal((await waitDone(advisor, prd)).status, 'done');
+  assert.deepEqual(calls[2], ['prd', prd]);
+  advisor.ask(prd, '把定价改成年费', 'auto');
+  await waitTurn(advisor, prd);
+  assert.deepEqual(calls[3], ['prd', prd]);
+  done();
+});
+
+test('写作范例：hooks.exemplars 返回空或抛错时提示词不带范例，评审照常完成', async () => {
+  const logs: string[] = [];
+  const run = async (hooks: AdvisorHooks) => {
+    const systems: string[] = [];
+    const { advisor, done } = setup({ chat: (m) => (systems.push(m[0].content), fakeTurn(m)) }, hooks, (s) => logs.push(s));
+    const id = await doneReview(advisor);
+    const refs = advisor.get(id)!.context_refs;
+    done();
+    return { system: systems[0], refs };
+  };
+  const base = await run({});
+  const empty = await run({ exemplars: () => ({ text: '', ids: [] }) });
+  assert.equal(empty.system, base.system);
+  assert.equal(empty.refs, base.refs);
+  const bad = await run({ exemplars: () => {
+    throw new Error('范例炸了');
+  } });
+  assert.equal(bad.system, base.system);
+  assert.ok(logs.some((l) => l.includes('范例炸了')));
 });
 
 test('知识库：hooks.kb 抛错时评审照常完成并记日志；与记忆同时存在时记忆在前、空一行接知识库', async () => {
@@ -966,4 +1014,296 @@ test('技能：未配置、返回空或抛错时提示词与 context_refs 不变
   assert.equal(bad.system, base.system);
   assert.equal(bad.status, 'done');
   assert.ok(bad.logs.some((l) => l.startsWith('[pm] 读取技能失败')), bad.logs.join('\n'));
+});
+
+test('产品顾问：评审首版用 llmFor(pm_review) 的模型，追问仍用默认模型', async () => {
+  const used: string[] = [];
+  const reasoner = {
+    enabled: true,
+    opts: { model: 'kimi-k3.1-pro', vision: true },
+    async chatLong() {
+      used.push('reason');
+      return { content: '## 一句话结论\n推理模型写的首版', truncated: false };
+    },
+  } as unknown as Llm;
+  const logs: string[] = [];
+  const { advisor, done } = setup({ chat: () => (used.push('flash'), '## 一句话结论\n默认模型') }, { llmFor: () => reasoner }, (s) => logs.push(s));
+  const id = advisor.start({ input: '一个足够长的产品点子描述内容', presets: ['idea'], skills: [], useRadar: false });
+  const r = await waitDone(advisor, id);
+  assert.equal(r?.status, 'done');
+  assert.deepEqual(used, ['reason']);
+  assert.match(r!.content ?? '', /推理模型写的首版/);
+  assert.ok(logs.some((l) => /kimi-k3\.1-pro/.test(l)));
+  done();
+});
+
+test('附件：带图片而推理模型不收图片时，首版退回默认模型', async () => {
+  let textOnlyCalls = 0;
+  const textOnly = { enabled: true, opts: { model: 'glm-5.3', vision: false }, chatLong: async () => (textOnlyCalls++, { content: 'x', truncated: false }) } as unknown as Llm;
+  const chats: AnyMsg[][] = [];
+  const { advisor, files, done } = setupFiles({ chat: vision((m) => (chats.push(m), LONG_DOC('首版'))) }, { llmFor: () => textOnly });
+  const p = await upload(files, '定价.png', PNG_BYTES);
+  const r = await waitDone(advisor, advisor.start(startReq([p], '一个足够长的产品点子描述内容')));
+  assert.equal(r.status, 'done', r.error ?? '');
+  assert.equal(textOnlyCalls, 0);
+  assert.equal(chats.length, 1);
+  done();
+});
+
+// ---------- 证据层 ----------
+
+const DATA_EV = { kind: 'data' as const, title: '社会消费品零售总额同比', source: '国家统计局', date: '2026年10月', url: 'https://stats.gov.cn/x', text: '最新：2026年10月 2.9；较9月（3.0）回落 0.1 个百分点', indicator: 'retail_yoy' };
+
+test('证据层：雷达、官方数据、网页、知识库统一编号；数字核对、事实降级、出处小节与核对说明', async () => {
+  let user = '';
+  let system = '';
+  let planPrompt = '';
+  const pages: string[] = [];
+  const { db, advisor, done } = setup(
+    {
+      json: (m) => ((planPrompt = m[1].content), { keywords: ['AI glasses'], indicators: ['retail_yoy', 'not-there'] }),
+      chat: (m) => {
+        system = m[0].content;
+        user = m[1].content;
+        return [
+          '## 一句话结论',
+          '有条件地做 [1]',
+          '## 机会与价值',
+          '- 事实：社零同比 2.9% [2]',
+          '- 事实：竞品月活 350 万',
+          '- 推断：竞品定价 99 元/月 [3]',
+          '- 事实：知识库说按席位收费 [4][9]',
+          '## 接下来两周的行动清单',
+          '- 访谈 15 位用户',
+          '## 出处',
+          '- 模型自己写的',
+        ].join('\n');
+      },
+    },
+    {
+      data: { catalog: () => [{ id: 'retail_yoy', label: '社会消费品零售总额同比（%）' }], evidence: (ids) => (assert.deepEqual(ids, ['retail_yoy']), [DATA_EV]) },
+      web: async (url) => (pages.push(url), { title: '竞品官网', text: '专业版 99 元/月，团队版 199 元/月' }),
+      kb: () => ({ text: KB, refs: KB_REFS, texts: ['按席位收费，每席 30 元'] }),
+    },
+  );
+  const now = Date.now();
+  db.prepare("INSERT INTO items(source_id, url, title, norm_title, published_at, fetched_at, content, topics, title_zh, summary_zh, analyzed_at, importance) VALUES ('openai', 'https://a.com/1', 'Meta AI glasses', '', ?, ?, 'AI glasses', '[]', 'Meta AI 眼镜销量翻倍', '销量翻倍', 1, 4)").run(now, now);
+  const id = advisor.start({ input: '做一款面向老人的 AI 眼镜，提醒吃药和识别熟人', presets: ['idea'], skills: [], useRadar: true, urls: 'competitor.example.com/pricing' });
+  const r = await waitDone(advisor, id);
+  assert.equal(r.status, 'done', r.error ?? '');
+  assert.deepEqual(pages, ['https://competitor.example.com/pricing']);
+  assert.match(planPrompt, /retail_yoy：社会消费品零售总额同比/);
+  assert.match(user, /\[1\] \(雷达情报｜OpenAI News｜[\d-]+\) Meta AI 眼镜/);
+  assert.match(user, /\[2\] \(官方数据｜国家统计局｜2026年10月\) 社会消费品零售总额同比/);
+  assert.match(user, /\[3\] \(网页｜competitor\.example\.com｜读取于 [\d-]+\) 竞品官网：专业版 99 元/);
+  assert.match(user, /\[4\] \(知识库｜资料\) 竞品 › 定价：按席位收费/);
+  assert.ok(!system.includes(KB), '带逐条正文的知识库作为证据，不再放进系统提示词');
+  const doc = r.content ?? '';
+  assert.match(doc, /- 事实：社零同比 2\.9% \[2\]\n/);
+  assert.match(doc, /- 推断：竞品月活 350 万 〔待核实：350〕/);
+  assert.match(doc, /- 推断：竞品定价 99 元\/月 \[3\]\n/);
+  assert.match(doc, /按席位收费 \[4\]\n/, '无效编号 [9] 被删掉');
+  assert.match(doc, /访谈 15 位用户\n/, '行动清单不核对数字');
+  assert.doesNotMatch(doc, /模型自己写的/);
+  assert.match(doc, /## 出处\n- \[1\] 雷达情报｜OpenAI News｜[\d-]+｜Meta AI 眼镜销量翻倍\n- \[2\] 官方数据｜国家统计局｜2026年10月｜社会消费品零售总额同比\n- \[3\] 网页｜competitor\.example\.com｜读取于 [\d-]+｜竞品官网\n- \[4\] 知识库｜资料｜竞品 › 定价$/);
+  assert.match(advisor.version(id, 1)!.note ?? '', /^核对：1 处数字在出处里没找到，已标「待核实」，1 条没有出处的事实改标为推断，删除 1 个无效引用$/);
+  assert.deepEqual(r.refs.map((x) => [x.n, x.kind, x.url]), [[1, 'radar', 'https://a.com/1'], [2, 'data', 'https://stats.gov.cn/x'], [3, 'web', 'https://competitor.example.com/pricing'], [4, 'kb', '']]);
+  assert.deepEqual(r.context_refs, { memories: [], reviews: [], kb: KB_REFS });
+  done();
+});
+
+test('证据层：网页读不到时照常完成并写进版本说明；网址不合法或超过上限时拒绝提交', async () => {
+  const { advisor, done } = setup({ chat: () => '## 一句话结论\n值得做' }, { web: async () => Promise.reject(new Error('robots.txt 不允许抓取')) });
+  const id = advisor.start({ input: '给团队做一个周报自动生成工具', presets: ['idea'], skills: [], useRadar: false, urls: ['https://a.example.com/'] });
+  const r = await waitDone(advisor, id);
+  assert.equal(r.status, 'done');
+  assert.equal(advisor.version(id, 1)!.note, '网页没有读到：a.example.com');
+  assert.deepEqual(r.refs, []);
+  assert.throws(() => advisor.start({ input: '给团队做一个周报自动生成工具', presets: ['idea'], skills: [], useRadar: false, urls: ['http://127.0.0.1/'] }), /网址不合法/);
+  assert.throws(() => advisor.start({ input: '给团队做一个周报自动生成工具', presets: ['idea'], skills: [], useRadar: false, urls: Array.from({ length: 6 }, (_, i) => `https://s${i}.example.com/`) }), /最多 5 个/);
+  done();
+  const noWeb = setup({ chat: () => 'x' });
+  assert.throws(() => noWeb.advisor.start({ input: '给团队做一个周报自动生成工具', presets: ['idea'], skills: [], useRadar: false, urls: ['https://a.example.com/'] }), /网页读取不可用/);
+  noWeb.done();
+});
+
+test('证据层：追问时新召回的知识库接着编号；改写版重新核对并生成出处，回答只清理无效引用', async () => {
+  let n = 0;
+  const firsts: string[] = [];
+  const { advisor, done } = setup(
+    {
+      chat: (m) => {
+        if (m.length <= 2) return '## 一句话结论\n值得做 [1]';
+        firsts.push(m[1].content);
+        return /改/.test(m.at(-1)!.content) ? `[改写]\n## 一句话结论\n值得做 [1][2]\n${'详细内容'.repeat(80)}\n## 机会与价值\n- 事实：每席 30 元 [2]\n- 推断：市场 800 亿\n---变更说明---\n改了定价` : '[回答]\n见 [2] 和 [7]';
+      },
+    },
+    { kb: () => (n++ ? { text: KB, refs: [{ doc: 2, ord: 1, title: '定价', heading: '' }], texts: ['每席 30 元'] } : { text: KB, refs: KB_REFS, texts: ['按席位'] }) },
+  );
+  const id = await doneReview(advisor);
+  assert.deepEqual(advisor.refs(id).map((x) => x.title), ['竞品 › 定价']);
+  advisor.ask(id, '把定价改成年费', 'revise');
+  await waitTurn(advisor, id);
+  assert.match(firsts[0], /<evidence>[\s\S]*\[1\] \(知识库｜资料\) 竞品 › 定价：按席位\n\[2\] \(知识库｜资料\) 定价：每席 30 元/);
+  const v2 = advisor.version(id, 2)!;
+  assert.match(v2.content, /- 推断：市场 800 亿 〔待核实：800〕/);
+  assert.match(v2.content, /## 出处\n- \[1\] 知识库｜资料｜竞品 › 定价\n- \[2\] 知识库｜资料｜定价$/);
+  assert.equal(v2.note, '改了定价；核对：1 处数字在出处里没找到，已标「待核实」');
+  assert.equal(advisor.refs(id).length, 2);
+  advisor.ask(id, '为什么这么定', 'ask');
+  await waitTurn(advisor, id);
+  assert.equal(advisor.get(id)!.messages.at(-1)!.content, '见 [2] 和 ');
+  done();
+});
+
+test('证据层：迁移前的评审（只有 item_ids）按雷达情报读回 refs，追问时作为证据', async () => {
+  const firsts: string[] = [];
+  const { db, advisor, done } = setup({ chat: (m) => (m.length > 2 && firsts.push(m[1].content), fakeTurn(m)) });
+  const now = Date.now();
+  const item = Number(db.prepare("INSERT INTO items(source_id, url, title, norm_title, published_at, fetched_at, content, topics, title_zh, summary_zh, analyzed_at) VALUES ('openai', 'https://a.com/old', 'Old', '', ?, ?, '', '[]', '旧情报', '旧摘要', 1)").run(now, now).lastInsertRowid);
+  const id = await doneReview(advisor);
+  db.prepare('UPDATE pm_reviews SET evidence=NULL, item_ids=? WHERE id=?').run(JSON.stringify([item]), id);
+  assert.deepEqual(advisor.refs(id).map((x) => [x.n, x.kind, x.title, x.url]), [[1, 'radar', '旧情报', 'https://a.com/old']]);
+  advisor.ask(id, '为什么', 'ask');
+  await waitTurn(advisor, id);
+  assert.match(firsts[0], /\[1\] \(雷达情报｜OpenAI News｜[\d-]+\) 旧情报：旧摘要/);
+  done();
+});
+
+// ---------- 多轮生成（深度评审） ----------
+
+const DRAFT_DOC = `## 一句话结论\n有条件地做\n## 机会与价值\n- 推断：竞品月活 350 万\n${'详细分析'.repeat(60)}`;
+const REVISED_DOC = `## 一句话结论\n有条件地做，先验证付费意愿\n## 机会与价值\n- 推断：竞品月活估算约 300 万（按行业均值推算）\n- 风险：隐私合规\n${'修改后的分析'.repeat(50)}`;
+
+function deepSetup(o: { critic?: (m: { content: string }[]) => unknown; revise?: string; outlineFail?: boolean } = {}) {
+  const seen: { kind: string; system: string; user: string }[] = [];
+  const stages: (string | null)[] = [];
+  const criticCalls: { content: string }[][] = [];
+  const critic = {
+    enabled: true,
+    opts: { model: 'kimi-k3.1-pro' },
+    json: async (m: { content: string }[]) => (criticCalls.push(m), o.critic ? o.critic(m) : {}),
+  } as unknown as Llm;
+  let advisorRef: PmAdvisor | null = null;
+  const env = setup(
+    {
+      json: () => ({ keywords: [] }),
+      chat: (m) => {
+        const user = m[1].content;
+        if (m.length > 2) {
+          seen.push({ kind: 'turn', system: m[0].content, user: m[2].content });
+          return '[回答]\n解释';
+        }
+        if (advisorRef) stages.push(advisorRef.list()[0]?.stage ?? null);
+        if (/只输出提纲/.test(m[0].content)) {
+          seen.push({ kind: 'outline', system: m[0].content, user });
+          if (o.outlineFail) throw new Error('提纲超时');
+          return '## 一句话结论\n- 判断：有条件地做（无证据，需写明估算或假设）';
+        }
+        if (/<critique>/.test(user)) {
+          seen.push({ kind: 'revise', system: m[0].content, user });
+          return o.revise ?? REVISED_DOC;
+        }
+        seen.push({ kind: 'draft', system: m[0].content, user });
+        return DRAFT_DOC;
+      },
+    },
+    { llmFor: (task) => (task === 'pm_critique' ? critic : (advisorRef as PmAdvisor).llm) },
+  );
+  advisorRef = env.advisor;
+  return { ...env, seen, stages, criticCalls };
+}
+
+const ISSUES = { verdict: '数字没出处，漏了隐私', issues: [{ type: 'number', quote: '竞品月活 350 万', problem: '没有出处', fix: '写明估算' }, { type: 'missing', quote: '', problem: '没提隐私合规', fix: '补风险' }, { type: 'logic', quote: '不存在的句子', problem: 'x', fix: 'y' }] };
+
+test('深度评审：提纲 → 起草（带提纲）→ 红队（推理模型，JSON）→ 修改；草稿为 v1、修改稿为 v2，阶段依次推进', async () => {
+  const { advisor, seen, stages, criticCalls, done } = deepSetup({ critic: () => ISSUES });
+  const id = advisor.start({ input: '做一款面向老人的 AI 眼镜，提醒吃药和识别熟人', presets: ['idea'], skills: [], useRadar: false, deep: true });
+  const r = await waitDone(advisor, id);
+  assert.equal(r.status, 'done', r.error ?? '');
+  assert.deepEqual(seen.map((x) => x.kind), ['outline', 'draft', 'revise']);
+  assert.deepEqual(stages, ['plan', 'draft', 'revise']);
+  assert.match(seen[1].user, /<outline>\n## 一句话结论\n- 判断：有条件地做/);
+  assert.equal(criticCalls.length, 1);
+  assert.match(criticCalls[0][1].content, /<draft>\n## 一句话结论\n有条件地做\n## 机会与价值\n- 推断：竞品月活 350 万 〔待核实：350〕/);
+  assert.match(seen[2].user, /<draft>[\s\S]*<critique>\n1\. \[数字\] 原文「竞品月活 350 万」：没有出处\n   修改：写明估算\n2\. \[遗漏\]：没提隐私合规/);
+  assert.doesNotMatch(seen[2].user, /不存在的句子/);
+  assert.equal(r.latest, 2);
+  assert.deepEqual(r.versions.map((v) => [v.n, v.source]), [[1, 'ai_initial'], [2, 'ai_revise']]);
+  assert.match(r.versions[0].note ?? '', /红队批评前的草稿，修改稿见 v2/);
+  assert.match(r.versions[0].note ?? '', /核对：1 处数字/);
+  assert.equal(r.versions[1].note, '按红队意见修改 2 处（数字 1、遗漏 1）');
+  assert.match(r.content ?? '', /先验证付费意愿/);
+  assert.deepEqual(r.critique, { model: 'kimi-k3.1-pro', verdict: '数字没出处，漏了隐私', issues: ISSUES.issues.slice(0, 2), revised: 2 });
+  assert.equal(r.stage, null);
+  // 追问以修改稿为当前文档
+  advisor.ask(id, '为什么', 'ask');
+  await waitTurn(advisor, id);
+  const turn = seen.at(-1)!;
+  assert.equal(turn.kind, 'turn');
+  assert.match(turn.user, /当前文档（v2）：\n\n## 一句话结论\n有条件地做，先验证付费意愿/);
+  done();
+});
+
+test('深度评审：红队没有意见时不修改，只有 v1；红队失败、修改失败、修改稿过短时保留草稿并写明原因；提纲失败照常起草', async () => {
+  const none = deepSetup({ critic: () => ({ verdict: '没问题', issues: [] }) });
+  const r1 = await waitDone(none.advisor, none.advisor.start({ input: '给团队做一个周报自动生成工具', presets: ['idea'], skills: [], useRadar: false, deep: true }));
+  assert.equal(r1.latest, 1);
+  assert.match(r1.versions[0].note ?? '', /红队没有提出需要修改的问题/);
+  assert.deepEqual(r1.critique, { model: 'kimi-k3.1-pro', verdict: '没问题', issues: [], revised: null });
+  assert.deepEqual(none.seen.map((x) => x.kind), ['outline', 'draft']);
+  none.done();
+
+  const fail = deepSetup({ critic: () => Promise.reject(new Error('模型调用超时')), outlineFail: true });
+  const r2 = await waitDone(fail.advisor, fail.advisor.start({ input: '给团队做一个周报自动生成工具', presets: ['idea'], skills: [], useRadar: false, deep: true }));
+  assert.equal(r2.status, 'done');
+  assert.equal(r2.latest, 1);
+  assert.doesNotMatch(fail.seen[1].user, /<outline>/);
+  assert.match(r2.versions[0].note ?? '', /红队批评失败，未修改：模型调用超时/);
+  assert.equal(r2.critique!.error, '红队批评失败，未修改：模型调用超时');
+  fail.done();
+
+  const short = deepSetup({ critic: () => ISSUES, revise: '## 一句话结论\n短' });
+  const r3 = await waitDone(short.advisor, short.advisor.start({ input: '给团队做一个周报自动生成工具', presets: ['idea'], skills: [], useRadar: false, deep: true }));
+  assert.equal(r3.latest, 1);
+  assert.equal(r3.critique!.error, '修改稿不完整，已弃用，保留草稿');
+  assert.equal(r3.critique!.revised, null);
+  assert.match(r3.content ?? '', /竞品月活 350 万/);
+  short.done();
+});
+
+test('深度评审：未开启时只调用一次写作模型，critique 为 null；进行中重启后 stage 清空', async () => {
+  const { db, advisor, seen, criticCalls, done } = deepSetup({ critic: () => ISSUES });
+  const r = await waitDone(advisor, advisor.start({ input: '给团队做一个周报自动生成工具', presets: ['idea'], skills: [], useRadar: false }));
+  assert.deepEqual(seen.map((x) => x.kind), ['draft']);
+  assert.equal(criticCalls.length, 0);
+  assert.equal(r.critique, null);
+  db.prepare("INSERT INTO pm_reviews(created_at, status, stage, mode, input) VALUES (1, 'running', 'critique', 'auto', 'x')").run();
+  new PmAdvisor(db, advisor.llm, advisor.skills, () => {});
+  assert.equal((db.prepare("SELECT count(*) AS n FROM pm_reviews WHERE stage IS NOT NULL").get() as { n: number }).n, 0);
+  done();
+});
+
+test('竞品情报：追加为证据、按引用编号生成追问、旧证据不丢；手动版本可带备注', async () => {
+  const seen: { content: string; user: string }[] = [];
+  const { db, advisor, done } = setup({
+    chat: (m) => {
+      seen.push({ content: m.map((x) => x.content).join('\n'), user: String(m.at(-1)!.content) });
+      return fakeTurn(m);
+    },
+  });
+  const id = await doneReview(advisor);
+  const iid = Number(
+    db.prepare("INSERT INTO items(source_id, url, title, norm_title, published_at, fetched_at, summary_zh) VALUES ('cac-wxfb', 'https://x.test/a', 'Notion 更新', 'n', 1, 1, '摘要')").run().lastInsertRowid,
+  );
+  const mid = advisor.askAboutItem(id, iid, (cite, e) => `竞品动态${cite}：「${e.title}」`);
+  assert.ok(advisor.evidence(id).some((e) => e.kind === 'radar' && e.id === iid), '情报写入证据');
+  const n = advisor.evidence(id).find((e) => e.kind === 'radar' && e.id === iid)!.n;
+  await waitTurn(advisor, id);
+  assert.ok(seen.at(-1)!.user.includes(`竞品动态[${n}]：「Notion 更新」`));
+  assert.match(seen.at(-1)!.content, /Notion 更新/, '证据进入本轮提示');
+  assert.throws(() => advisor.askAboutItem(id, 9999, () => 'x'), (e: unknown) => (e as PmError).status === 404);
+  assert.equal(advisor.saveManual(id, '# 带备注\n内容', advisor.get(id)!.latest, '写入合规风险'), advisor.get(id)!.latest);
+  assert.equal(advisor.get(id)!.versions.at(-1)!.note, '写入合规风险');
+  done();
 });

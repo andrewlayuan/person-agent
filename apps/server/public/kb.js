@@ -537,7 +537,7 @@ export function initKb({ h, api, toast, show, openReview, openItem, renderMarkdo
     return h('div', { class: 'kb-content' }, tabs, panes.preview, panes.text);
   }
 
-  function renderDoc({ doc, body, chunks }, ord) {
+  function renderDoc({ doc, body, chunks, exemplar }, ord) {
     const notes = [];
     if (doc.status === 'orphan') notes.push(h('p', { class: 'kb-note warn', text: '来源已删除，正文已清空。只能移动或删除这个条目。' }));
     if (doc.status === 'error') notes.push(h('p', { class: 'kb-note err', text: `处理失败：${doc.error || '未知错误'}` }));
@@ -551,6 +551,7 @@ export function initKb({ h, api, toast, show, openReview, openItem, renderMarkdo
       h('button', { type: 'button', class: 'link', text: '移动到…', onclick: () => moveDocDialog(doc) }),
       h('button', { type: 'button', class: 'link', text: '删除', onclick: () => deleteDoc(doc) }),
       ...wikiActions(doc),
+      exemplarPicker(doc, exemplar ?? null),
     );
     let last = null;
     const blocks = chunks.map((c) => {
@@ -571,6 +572,32 @@ export function initKb({ h, api, toast, show, openReview, openItem, renderMarkdo
       docContent(doc, blocks, ord),
     );
     if (ord != null) document.getElementById(`kb-c-${ord}`)?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+  }
+
+  /** 把资料标为 PRD / 评审范例：产品顾问写同类文档时参考它的结构和文风（只学写法，不当事实来源） */
+  function exemplarPicker(doc, kind) {
+    if (doc.status !== 'ready' && !kind) return null;
+    const sel = h(
+      'select',
+      { class: 'kb-exemplar', 'aria-label': '写作范例', title: '产品顾问写同类文档时参考它的结构和文风' },
+      h('option', { value: '', text: '不作为范例' }),
+      h('option', { value: 'prd', text: 'PRD 范例' }),
+      h('option', { value: 'review', text: '评审范例' }),
+    );
+    sel.value = kind || '';
+    sel.onchange = async () => {
+      sel.disabled = true;
+      try {
+        await api(`/api/kb/docs/${doc.id}/exemplar`, { method: 'POST', body: { kind: sel.value || null } });
+        toast(sel.value ? '已标为范例：产品顾问写同类文档时会参考它的结构和文风' : '已取消范例');
+        kind = sel.value || null;
+      } catch (e) {
+        toast(e.message);
+        sel.value = kind || '';
+      }
+      sel.disabled = false;
+    };
+    return sel;
   }
 
   /** 条目详情里的「编入 Wiki / 重新编入」和「Wiki 摘要页」 */
